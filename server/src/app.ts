@@ -14,6 +14,7 @@ import { publicRouter } from './routes/public';
 import { filesRouter } from './routes/files';
 import { tasksRouter } from './routes/tasks';
 import { reportsRouter } from './routes/reports';
+import { pautasRouter } from './routes/pautas';
 import { importRouter } from './routes/import';
 import { aiRouter } from './routes/ai';
 import { impedimentsRouter } from './routes/impediments';
@@ -86,7 +87,7 @@ export function createApp() {
   app.use('/api/files', filesRouter);
   app.use('/api', accessRouter);
   // Tudo do painel passa pelo porteiro: sem sessão válida a resposta é idêntica à de uma rota inexistente.
-  app.use('/api/admin', adminApiGate, adminAccessRouter, tasksRouter, reportsRouter, importRouter, aiRouter, impedimentsRouter);
+  app.use('/api/admin', adminApiGate, adminAccessRouter, tasksRouter, reportsRouter, pautasRouter, importRouter, aiRouter, impedimentsRouter);
   app.use('/api', (_req, res) => {
     res.status(404).json(apiNotFound);
   });

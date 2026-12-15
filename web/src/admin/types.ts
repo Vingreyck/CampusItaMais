@@ -159,3 +159,41 @@ export interface Impediment {
 export interface ImpedimentDetail extends Impediment {
   events: { id: string; message: string; userName: string; createdAt: string }[];
 }
+
+export type MeetingSubtask = Subtask & { isMeeting: boolean };
+
+export interface SectorStat {
+  sector: string;
+  tasks: number;
+  pendingSubtasks: number;
+  pendingMeetings: number;
+}
+
+export interface AgendaItem {
+  task: TaskSummary;
+  matches: MeetingSubtask[];
+  otherPending: string[];
+  dependencyHit: boolean;
+  openImpediments: string[];
+}
+
+export interface Agenda {
+  sector: string;
+  generatedAt: string;
+  generatedBy: string;
+  today: string;
+  agenda: AgendaItem[];
+  handled: AgendaItem[];
+  summary: { actions: number; pendingSubtasks: number; highestPriority: number };
+}
+
+export interface Analysis {
+  status: Status;
+  priority: Priority;
+  generatedAt: string;
+  generatedBy: string;
+  today: string;
+  summary: { actions: number; withoutSubtasks: number; withoutResponsible: number; overdue: number; dependent: number; pendingMeetings: number };
+  sectors: SectorStat[];
+  items: { task: TaskSummary; subtasks: MeetingSubtask[]; sectors: string[]; alerts: string[]; openImpediments: string[] }[];
+}

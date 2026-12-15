@@ -6,6 +6,7 @@ import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
 import { Buildings } from './Buildings';
 import { Ground } from './Ground';
+import { CAMPUS_BOUNDS, CAMPUS_CENTER, LOT } from './layout';
 import { ControlsContext, Marker, type SceneMarker } from './Marker';
 
 export type { SceneMarker } from './Marker';
@@ -45,7 +46,8 @@ interface CampusSceneProps {
   className?: string;
 }
 
-const BOUNDARY = new THREE.Box3(new THREE.Vector3(-150, -1, -130), new THREE.Vector3(150, 40, 150));
+const BOUNDARY = new THREE.Box3(new THREE.Vector3(-190, -1, -110), new THREE.Vector3(190, 40, 130));
+const MAX_DISTANCE = 900;
 
 export function CampusScene({
   markers,
@@ -79,7 +81,7 @@ export function CampusScene({
       onPointerMissed={() => onSelect?.(null)}
     >
       <ControlsContext.Provider value={controls}>
-        <fog attach="fog" args={['#e6edf2', 320, 900]} />
+        <fog attach="fog" args={['#e6edf2', 480, 1500]} />
         <hemisphereLight args={['#ffffff', '#b5c7a1', 1.05]} />
         <directionalLight
           castShadow
@@ -90,7 +92,7 @@ export function CampusScene({
           shadow-bias={-0.0004}
           shadow-normalBias={0.05}
         >
-          <orthographicCamera attach="shadow-camera" args={[-160, 160, 160, -160, 10, 450]} />
+          <orthographicCamera attach="shadow-camera" args={[-185, 185, 150, -150, 10, 480]} />
         </directionalLight>
         <Suspense fallback={null}>
           <Environment resolution={256} frames={1} environmentIntensity={0.55}>
@@ -122,7 +124,7 @@ export function CampusScene({
           enabled={interactive}
           smoothTime={reduceMotion ? 0.01 : 0.75}
           minDistance={18}
-          maxDistance={560}
+          maxDistance={MAX_DISTANCE}
           maxPolarAngle={view === 'top' ? 0.02 : Math.PI * 0.44}
           dollyToCursor
         />
@@ -144,6 +146,43 @@ export function CampusScene({
 const FOV = 32;
 const PANEL_WIDTH = 456; // largura do painel lateral + margem (px)
 const SHEET_RATIO = 0.6; // altura ocupada pelo painel inferior no celular
+const HOME_POLAR = 0.98;
+
+const HOME_TARGET = new THREE.Vector3(CAMPUS_CENTER.x, 0, CAMPUS_CENTER.z + 6);
+
+/** Pontos que precisam aparecer na visão geral: divisas do terreno (no chão e na altura dos telhados) e a avenida. */
+const FIT_POINTS = [
+  ...LOT.flatMap(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, 10, z)]),
+  new THREE.Vector3(LOT[0][0], 0, CAMPUS_BOUNDS.maxZ),
+  new THREE.Vector3(LOT[4][0], 0, CAMPUS_BOUNDS.maxZ),
+];
+const fitCam = new THREE.PerspectiveCamera(FOV, 1, 1, 3000);
+const fitVec = new THREE.Vector3();
+
+/**
+ * Menor distância em que o campus inteiro cabe na tela, para o ângulo de visão dado.
+ * Projeta os pontos com uma câmera de teste (perspectiva real) e faz busca binária na distância.
+ */
+function fitDistance(azimuth: number, polar: number, aspect: number) {
+  fitCam.aspect = aspect;
+  fitCam.updateProjectionMatrix();
+  const s = Math.sin(polar);
+  let lo = 40;
+  let hi = MAX_DISTANCE;
+  for (let i = 0; i < 16; i++) {
+    const d = (lo + hi) / 2;
+    fitCam.position.set(HOME_TARGET.x + d * s * Math.sin(azimuth), d * Math.cos(polar), HOME_TARGET.z + d * s * Math.cos(azimuth));
+    fitCam.lookAt(HOME_TARGET);
+    fitCam.updateMatrixWorld();
+    const fits = FIT_POINTS.every((p) => {
+      fitVec.copy(p).project(fitCam);
+      return fitVec.z < 1 && Math.abs(fitVec.x) < 0.94 && Math.abs(fitVec.y) < 0.86;
+    });
+    if (fits) hi = d;
+    else lo = d;
+  }
+  return hi;
+}
 
 /** Posiciona a câmera em coordenadas esféricas em volta do alvo, pelo caminho angular mais curto. */
 function look(c: CameraControls, t: [number, number, number], dist: number, polar: number, azimuth: number, animate: boolean) {
@@ -179,24 +218,31 @@ function CameraRig({
   const lastInteraction = useRef(performance.now());
   const introDone = useRef(!intro);
 
+  const portrait = size.width / size.height < 0.85;
+
   const goHome = useCallback(
     (c: CameraControls, animate: boolean) => {
-      const k = mobile ? 1.55 : 1;
-      if (view === 'top') look(c, [0, 0, 11], 300 * k, 0.001, 0, animate);
-      // Mantém o ângulo atual de quem está olhando (sem girar o campus de volta).
-      else look(c, [0, 0, 10], 265 * k, 0.98, c.azimuthAngle, animate);
+      const target: [number, number, number] = [HOME_TARGET.x, HOME_TARGET.y, HOME_TARGET.z];
+      if (view === 'top') {
+        // Planta: norte para cima; em tela em pé, o campus fica deitado ao comprido.
+        const az = portrait ? Math.PI / 2 : 0;
+        look(c, target, fitDistance(az, 0.001, size.width / size.height), 0.001, az, animate);
+      } else {
+        // Mantém o ângulo atual de quem está olhando (sem girar o campus de volta).
+        const az = c.azimuthAngle;
+        look(c, target, fitDistance(az, HOME_POLAR, size.width / size.height), HOME_POLAR, az, animate);
+      }
       c.setFocalOffset(0, 0, 0, animate);
     },
-    [mobile, view],
+    [view, portrait, size.width, size.height],
   );
 
   useLayoutEffect(() => {
     if (!controls) return;
     controls.setBoundary(BOUNDARY);
-    if (!intro) {
-      controls.azimuthAngle = 0.55;
-      goHome(controls, false);
-    }
+    // Visão inicial a partir da avenida (sul); no celular em pé, de lado, para o campus caber ao comprido.
+    controls.azimuthAngle = portrait ? 1.22 : 0.3;
+    if (!intro) goHome(controls, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controls]);
 
@@ -246,7 +292,12 @@ function CameraRig({
   // Giro lento do campus quando ninguém está interagindo.
   useFrame((_, dt) => {
     if (!controls || !autoRotate || focus) return;
-    if (performance.now() - lastInteraction.current > 7000) controls.rotate(dt * 0.03, 0, false);
+    if (performance.now() - lastInteraction.current > 7000) {
+      controls.rotate(dt * 0.03, 0, false);
+      // O campus é comprido: ajusta a distância aos poucos para ele caber inteiro em qualquer ângulo.
+      const want = fitDistance(controls.azimuthAngle, controls.polarAngle, size.width / size.height);
+      controls.dollyTo(THREE.MathUtils.damp(controls.distance, want, 1.2, dt), false);
+    }
   });
 
   return null;

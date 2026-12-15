@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { request } from '@shared/http';
 import type { Status } from '@shared/types';
-import type { AccessKey, CommentItem, DocumentItem, Impediment, ImpedimentDetail, Me, NotificationItem, Priority, Report, Subtask, TaskDetail, TaskSummary } from './types';
+import type { AccessKey, Agenda, Analysis, SectorStat, CommentItem, DocumentItem, Impediment, ImpedimentDetail, Me, NotificationItem, Priority, Report, Subtask, TaskDetail, TaskSummary } from './types';
 
 // Cabeçalho exigido pelo servidor em toda alteração (proteção contra CSRF).
 const ADMIN_HEADERS = { 'X-CIM-Admin': '1' };
@@ -130,6 +130,10 @@ export const api = {
     call<NotificationItem>('POST', `/tasks/${taskId}/notify`, { email, subtaskId }),
 
   report: (from: string, to: string) => call<Report>('GET', `/reports?from=${from}&to=${to}`),
+
+  sectors: () => call<{ sectors: SectorStat[] }>('GET', '/pautas/setores'),
+  agenda: (sector: string) => call<Agenda>('GET', `/pautas?setor=${encodeURIComponent(sector)}`),
+  analysis: (status: string, priority: string) => call<Analysis>('GET', `/pautas/analise?status=${status}&prioridade=${priority}`),
 
   importJira: (file: File, apply: boolean, visible: boolean) => {
     const form = new FormData();

@@ -1294,6 +1294,102 @@ describe('mapeamento de impedimentos', () => {
   });
 });
 
+// ------------------------------------------------------------------ pautas de reunião
+describe('pautas de reunião e análise prioritária', () => {
+  const ids: Record<string, string> = {};
+  const codeOf: Record<string, number> = {};
+  const sub = (task: string, title: string, extra: object = {}) => admin.post(`/api/admin/tasks/${ids[task]}/subtasks`, { title, ...extra });
+
+  before(async () => {
+    for (const [k, body] of Object.entries({
+      A: { title: 'Pauta A · acessibilidade', status: 'em_analise', priority: 'mais_alta' },
+      B: { title: 'Pauta B · pesquisa', status: 'a_fazer', priority: 'alta' },
+      C: { title: 'Pauta C · já conversado', status: 'em_andamento', priority: 'media' },
+      D: { title: 'Pauta D · sem subtarefas', status: 'em_analise', priority: 'mais_alta' },
+      E: { title: 'Pauta E · extensão', status: 'em_andamento', priority: 'media' },
+    })) {
+      const r = await admin.post('/api/admin/tasks', body);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+      ids[k] = r.json.id;
+      codeOf[k] = r.json.code;
+    }
+    await sub('A', 'Reunião com a DIACI');
+    await sub('A', 'Elaborar a minuta do projeto');
+    await sub('B', 'Reunião com a CPGI'); // grafia errada de CPPGI
+    const done = await sub('C', 'Reunião com a DIACI');
+    await admin.patch(`/api/admin/subtasks/${done.json.id}`, { done: true });
+    await sub('E', 'Reunião com a PROEXI');
+  });
+
+  test('só quem tem sessão do painel acessa pautas e análises', async () => {
+    for (const url of ['/api/admin/pautas?setor=DIACI', '/api/admin/pautas/setores', '/api/admin/pautas/analise']) {
+      const r = await anon.get(url);
+      assert.equal(r.status, 404, url);
+      assert.deepEqual(r.json, NOT_FOUND);
+    }
+  });
+
+  test('a pauta do setor reúne as ações com subtarefa pendente citando o setor (sem diferenciar maiúsculas)', async () => {
+    const r = await admin.get('/api/admin/pautas?setor=diaci');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.sector, 'DIACI');
+    const agenda = r.json.agenda.map((i: any) => i.task.code);
+    assert.ok(agenda.includes(codeOf.A));
+    assert.ok(!agenda.includes(codeOf.C), 'reunião já realizada não entra na pauta');
+    assert.ok(!agenda.includes(codeOf.B));
+    assert.ok(r.json.handled.some((i: any) => i.task.code === codeOf.C), 'ações já tratadas ficam à parte');
+    const a = r.json.agenda.find((i: any) => i.task.code === codeOf.A);
+    assert.equal(a.matches.length, 1);
+    assert.equal(a.matches[0].isMeeting, true);
+    assert.deepEqual(a.otherPending, ['Elaborar a minuta do projeto']);
+    assert.ok(r.json.summary.actions >= 1);
+  });
+
+  test('grafias alternativas contam como o mesmo setor e siglas parecidas não se misturam', async () => {
+    const cppgi = await admin.get('/api/admin/pautas?setor=CPPGI');
+    assert.ok(cppgi.json.agenda.some((i: any) => i.task.code === codeOf.B), 'CPGI = CPPGI');
+    const proex = await admin.get('/api/admin/pautas?setor=PROEX');
+    assert.ok(!proex.json.agenda.some((i: any) => i.task.code === codeOf.E), 'PROEX não casa com PROEXI');
+    const proexi = await admin.get('/api/admin/pautas?setor=PROEXI');
+    assert.ok(proexi.json.agenda.some((i: any) => i.task.code === codeOf.E));
+  });
+
+  test('a lista de setores traz os citados nas subtarefas e os conhecidos do campus', async () => {
+    const r = await admin.get('/api/admin/pautas/setores');
+    const by = Object.fromEntries(r.json.sectors.map((s: any) => [s.sector, s]));
+    assert.ok(by.DIACI.tasks >= 1 && by.DIACI.pendingMeetings >= 1);
+    assert.ok(by.CPPGI.tasks >= 1);
+    assert.ok(by.DIAESI, 'setor conhecido aparece mesmo sem subtarefas');
+    assert.equal(by.UFS, undefined, 'siglas que não são setores ficam de fora');
+  });
+
+  test('a análise padrão traz as ações Em análise com prioridade Altíssima e aponta pendências', async () => {
+    const r = await admin.get('/api/admin/pautas/analise');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([r.json.status, r.json.priority], ['em_analise', 'mais_alta']);
+    const codes = r.json.items.map((i: any) => i.task.code);
+    assert.ok(codes.includes(codeOf.A) && codes.includes(codeOf.D));
+    assert.ok(!codes.includes(codeOf.B), 'outras prioridades/situações ficam de fora');
+    const d = r.json.items.find((i: any) => i.task.code === codeOf.D);
+    assert.ok(d.alerts.includes('Sem subtarefas cadastradas'));
+    assert.ok(d.alerts.includes('Sem responsável'));
+    const a = r.json.items.find((i: any) => i.task.code === codeOf.A);
+    assert.ok(a.sectors.includes('DIACI'));
+    assert.ok(r.json.sectors.some((s: any) => s.sector === 'DIACI'));
+    assert.ok(r.json.summary.withoutSubtasks >= 1 && r.json.summary.pendingMeetings >= 1);
+  });
+
+  test('filtros inválidos e setor curto demais são recusados', async () => {
+    assert.equal((await admin.get('/api/admin/pautas?setor=x')).status, 400);
+    assert.equal((await admin.get('/api/admin/pautas')).status, 400);
+    assert.equal((await admin.get('/api/admin/pautas/analise?status=banana')).status, 400);
+  });
+
+  test('limpeza', async () => {
+    for (const id of Object.values(ids)) assert.equal((await admin.del(`/api/admin/tasks/${id}`)).status, 200);
+  });
+});
+
 // ------------------------------------------------------------------ exclusão
 describe('exclusão de projeto', () => {
   test('apaga subtarefas, comentários e arquivos do projeto', async () => {

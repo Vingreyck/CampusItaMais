@@ -97,5 +97,5 @@ No GitHub, os dois rodam sozinhos a cada push (`.github/workflows/ci.yml`).
 
 ## Pendências
 
-- **Planta oficial do campus**: o 3D atual é uma planta **provisória**. Quando a planta chegar, basta atualizar `web/src/shared/campus/layout.ts` (prédios, vias, praça, estacionamento etc.) e reposicionar os projetos no mapa do painel.
+- **Planta do campus**: o 3D usa a planta real (levantamento planialtimétrico UFS 2021 + guia de localização 2023 + satélite), em `web/src/shared/campus/layout.ts`. As alturas dos prédios são estimadas (o levantamento não traz altura) e podem ser ajustadas ali.
 - Configurar o provedor de e-mail (domínio verificado no Resend, ou remetente verificado no Brevo).
