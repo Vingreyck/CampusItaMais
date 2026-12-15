@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import clsx from 'clsx';
-import { AlertTriangle, CalendarDays, Check, ClipboardList, FileText, ListChecks, Printer, Users } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Check, ClipboardList, FileText, ListChecks, Plus, Printer, Save, Users } from 'lucide-react';
 import { STATUSES, STATUS_LABEL } from '@shared/status';
 import { formatDateTime, formatDay } from '@shared/format';
 import { dependencyMeta } from '@shared/dependency';
 import { api } from './api';
 import { PRIORITIES, PriorityIcon, priorityMeta } from './priority';
 import type { Status } from '@shared/types';
-import type { Agenda, AgendaItem, Analysis, MeetingSubtask, Priority, SectorStat } from './types';
+import type { Agenda, AgendaItem, Analysis, MeetingSubtask, Priority, SectorStat, SuggestedItem } from './types';
 import { Button, inputCls, Spinner } from './ui';
 import { ARTICLE, DocHeader, Kpi } from './docparts';
 import { AcompanhamentoTab } from './AcompanhamentoTab';
@@ -143,7 +144,8 @@ function AgendaDoc({ a, date }: { a: Agenda; date: string }) {
 
       {a.agenda.length === 0 && (
         <p className="mt-8 rounded-2xl bg-slate-50 p-6 text-center text-sm text-slate-500 print:ring-1 print:ring-slate-200">
-          Nenhuma ação aberta tem subtarefa pendente citando <strong>{a.sector}</strong>. Se a reunião ainda não está cadastrada, adicione uma subtarefa como “Reunião com a {a.sector}” na ação correspondente.
+          Nenhuma ação tem subtarefa pendente citando <strong>{a.sector}</strong>.
+          {a.suggested.length > 0 ? ' Veja abaixo as ações que tratam do assunto deste setor.' : ' Defina o assunto do setor abaixo para a pauta ser montada sozinha.'}
         </p>
       )}
 
@@ -152,6 +154,9 @@ function AgendaDoc({ a, date }: { a: Agenda; date: string }) {
           <AgendaCard key={it.task.id} it={it} n={i + 1} sector={a.sector} />
         ))}
       </ol>
+
+      <SuggestedSection a={a} />
+      <AreaEditor key={`${a.sector}-${a.area.words.join('|')}`} a={a} />
 
       {a.handled.length > 0 && (
         <section className="print-avoid-break mt-8">
@@ -177,6 +182,86 @@ function AgendaDoc({ a, date }: { a: Agenda; date: string }) {
         Gerado em {formatDateTime(a.generatedAt)} por {a.generatedBy} · Campus Ita+
       </footer>
     </article>
+  );
+}
+
+/** Ações que tratam do assunto do setor mesmo sem a subtarefa de reunião: entram na pauta com 1 clique. */
+function SuggestedSection({ a }: { a: Agenda }) {
+  const qc = useQueryClient();
+  const add = useMutation({
+    mutationFn: async (items: SuggestedItem[]) => {
+      for (const it of items) await api.createSubtask(it.task.id, { title: `Reunião com a ${a.sector}` });
+      return items.length;
+    },
+    onSuccess: (n) => {
+      toast.success(n === 1 ? 'Ação incluída na pauta' : `${n} ações incluídas na pauta`);
+      qc.invalidateQueries({ queryKey: ['agenda'] });
+      qc.invalidateQueries({ queryKey: ['sectors'] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  if (!a.suggested.length) return null;
+  return (
+    <section className="mt-8">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-sm font-extrabold tracking-wide text-slate-500 uppercase">Outros assuntos que cabem a {a.sector} ({a.suggested.length})</h2>
+        <Button className="ml-auto print:hidden" size="sm" variant="secondary" disabled={add.isPending} onClick={() => add.mutate(a.suggested)}>
+          <Plus className="size-3.5" /> Incluir todas na pauta
+        </Button>
+      </div>
+      <p className="mt-1 text-xs text-slate-500">Sugeridas pelo assunto do setor (palavras encontradas em cada ação). Ao incluir, é criada a subtarefa “Reunião com a {a.sector}”.</p>
+      <ul className="mt-3 space-y-2">
+        {a.suggested.map((it) => {
+          const p = priorityMeta(it.task.priority);
+          return (
+            <li key={it.task.id} className="print-avoid-break flex items-start gap-3 rounded-xl p-3 ring-1 ring-slate-200">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900">
+                  <Link to={`/tarefa/ITA-${it.task.code}`} className="mr-1.5 font-mono text-xs font-semibold text-slate-400 hover:text-sky-600 print:text-slate-500">
+                    ITA-{it.task.code}
+                  </Link>
+                  {it.task.title}
+                </p>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-500">
+                  <span className="inline-flex items-center gap-1 font-semibold" style={{ color: p.color }}>
+                    <PriorityIcon priority={it.task.priority} className="size-3.5" /> {p.label}
+                  </span>
+                  <span>{STATUS_LABEL[it.task.status]}</span>
+                  <span>tema: {it.hits.slice(0, 4).join(', ')}</span>
+                </p>
+              </div>
+              <Button className="print:hidden" size="sm" variant="ghost" disabled={add.isPending} onClick={() => add.mutate([it])}>
+                <Plus className="size-3.5" /> Incluir
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** Palavras que definem o assunto do setor (editáveis; vazio volta ao padrão sugerido). */
+function AreaEditor({ a }: { a: Agenda }) {
+  const qc = useQueryClient();
+  const [text, setText] = useState(a.area.words.join(', '));
+  const save = useMutation({
+    mutationFn: () => api.saveArea(a.sector, text.split(/[,\n]/).map((w) => w.trim()).filter(Boolean)),
+    onSuccess: () => {
+      toast.success('Assunto do setor salvo');
+      qc.invalidateQueries({ queryKey: ['agenda'] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  return (
+    <details className="mt-6 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200 print:hidden">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-700">Assunto de {a.sector} (palavras que trazem ações para esta pauta){a.area.custom ? ' · editado' : ''}</summary>
+      <p className="mt-2 text-xs text-slate-500">Separe por vírgula. Uma ação entra nas sugestões se o título, a descrição, o tema ou as subtarefas tiverem alguma dessas palavras. Deixe em branco para voltar ao padrão.</p>
+      <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} className={clsx(inputCls, 'mt-2')} />
+      <Button className="mt-2" size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
+        <Save className="size-3.5" /> Salvar assunto
+      </Button>
+    </details>
   );
 }
 

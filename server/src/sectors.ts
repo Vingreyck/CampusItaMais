@@ -58,3 +58,27 @@ export function sectorsIn(text: string): string[] {
 export function isMeeting(text: string) {
   return /REUNI/.test(norm(text));
 }
+
+/**
+ * Assunto de cada setor (palavras-chave): permite montar a pauta mesmo quando nenhuma subtarefa cita o nome do setor.
+ * São sugestões iniciais; o usuário pode editá-las no painel (ficam salvas no banco).
+ * Cada palavra casa no início de uma palavra do texto ("reserv" pega "reserva" e "reservas").
+ */
+export const DEFAULT_AREAS: Record<string, string[]> = {
+  DIACI: ['reserva de', 'espaço', 'espaços', 'manutenção', 'limpeza', 'serviços gerais', 'obra', 'reforma', 'patrimônio', 'iluminação', 'segurança', 'vigilância', 'estacionamento', 'transporte', 'frota', 'veículo', 'refeitório', 'auditório', 'salas', 'formando', 'colação'],
+  CTI: ['rede', 'wi-fi', 'wifi', 'internet', 'computador', 'laboratório de informática', 'software', 'sistema', 'servidor', 'tecnologia'],
+  SECOMI: ['comunicação', 'divulgação', 'site', 'redes sociais', 'imprensa', 'identidade visual'],
+  DIPEXI: ['pesquisa', 'extensão', 'pós-graduação', 'iniciação científica', 'grupo de pesquisa'],
+  DIAESI: ['assistência estudantil', 'permanência', 'acessibilidade', 'inclusão', 'diversidade', 'bolsa', 'ações afirmativas'],
+};
+
+/** Palavras-chave que aparecem no texto (início de palavra, sem acento/caixa). */
+export function areaHits(text: string, words: string[]): string[] {
+  const t = ` ${norm(text).replace(/[^A-Z0-9]+/g, ' ')} `;
+  const hits: string[] = [];
+  for (const w of words) {
+    const k = norm(w).replace(/[^A-Z0-9]+/g, ' ').trim();
+    if (k && t.includes(` ${k}`)) hits.push(w);
+  }
+  return hits;
+}

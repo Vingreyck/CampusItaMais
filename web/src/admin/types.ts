@@ -177,8 +177,16 @@ export interface AgendaItem {
   openImpediments: string[];
 }
 
+export interface SuggestedItem {
+  task: TaskSummary;
+  hits: string[];
+  openImpediments: string[];
+}
+
 export interface Agenda {
   sector: string;
+  area: { words: string[]; custom: boolean };
+  suggested: SuggestedItem[];
   generatedAt: string;
   generatedBy: string;
   today: string;
@@ -218,7 +226,6 @@ export interface FollowupConfig {
 export interface MonthCounts {
   date: string;
   total: number;
-  ideia: number;
   a_fazer: number;
   em_andamento: number;
   em_analise: number;

@@ -131,6 +131,7 @@ export const api = {
 
   report: (from: string, to: string) => call<Report>('GET', `/reports?from=${from}&to=${to}`),
 
+  saveArea: (sector: string, words: string[]) => call<{ words: string[]; custom: boolean }>('PUT', `/pautas/area?setor=${encodeURIComponent(sector)}`, { words }),
   followup: (limit: number) => call<Followup>('GET', `/pautas/acompanhamento?limite=${limit}`),
   followupConfig: () => call<FollowupConfig>('GET', '/acompanhamento/config'),
   saveFollowupConfig: (c: FollowupConfig) => call<FollowupConfig>('PUT', '/acompanhamento/config', c),

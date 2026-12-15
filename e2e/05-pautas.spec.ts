@@ -79,6 +79,23 @@ test('pauta por setor junta as ações com “Reunião com a DIACI”', async ({
   await expect(doc.getByText('Pauta E2E · compra de cadeiras')).toBeVisible();
 });
 
+test('pauta da DIACI traz as ações do assunto dela sem citar a sigla e inclui com um clique', async ({ page }) => {
+  await enter(page);
+  const r = await page.request.post('/api/admin/tasks', { data: { title: 'Pauta E2E · reserva de espaços do auditório', category: TEMA, priority: 'alta' }, headers: H });
+  expect(r.ok()).toBeTruthy();
+  await page.goto('/admin/pautas?aba=setor&setor=DIACI');
+  const doc = page.getByRole('article');
+  await expect(doc.getByText(/Outros assuntos que cabem a DIACI/)).toBeVisible();
+  const item = doc.getByRole('listitem').filter({ hasText: 'Pauta E2E · reserva de espaços do auditório' });
+  await expect(item).toBeVisible();
+  await expect(item.getByText(/tema:/)).toBeVisible();
+  await item.getByRole('button', { name: 'Incluir' }).click();
+  await expect(page.getByText('Ação incluída na pauta')).toBeVisible();
+  // agora é item da pauta (com a subtarefa) e some das sugestões
+  await expect(doc.getByText('Reunião com a DIACI').first()).toBeVisible();
+  await expect(doc.getByRole('listitem').filter({ hasText: 'Pauta E2E · reserva de espaços do auditório' }).getByRole('button', { name: 'Incluir' })).toHaveCount(0);
+});
+
 test('análise por prioridade lista as ações em análise com prioridade altíssima', async ({ page }) => {
   await enter(page);
   await page.goto('/admin/pautas?aba=analise');

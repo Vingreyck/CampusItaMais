@@ -2,8 +2,8 @@ import { Router } from 'express';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db';
-import { impediments, subtasks, tasks } from '../db/schema';
-import { isMeeting, KNOWN_SECTORS, canonical, mentions, sectorsIn } from '../sectors';
+import { appMeta, impediments, subtasks, tasks } from '../db/schema';
+import { areaHits, DEFAULT_AREAS, isMeeting, KNOWN_SECTORS, canonical, mentions, sectorsIn } from '../sectors';
 import { serializeSubtask, serializeTask } from '../taskData';
 import { HttpError, PRIORITIES, STATUSES, todayLocal } from '../util';
 
@@ -12,6 +12,37 @@ export const pautasRouter = Router();
 
 type TaskRow = typeof tasks.$inferSelect;
 type SubRow = typeof subtasks.$inferSelect;
+
+/** Assunto do setor: palavras salvas pelo usuário ou, se não houver, o padrão sugerido. */
+async function areaOf(sector: string) {
+  const [row] = await db.select().from(appMeta).where(eq(appMeta.key, `area:${sector}`));
+  if (row) {
+    try {
+      const words = z.array(z.string()).parse(JSON.parse(row.value));
+      return { words, custom: true };
+    } catch {
+      /* valor inválido: usa o padrão */
+    }
+  }
+  return { words: DEFAULT_AREAS[sector] ?? [], custom: false };
+}
+
+const areaKey = z.object({ setor: z.string().trim().min(2).max(60) });
+
+pautasRouter.get('/pautas/area', async (req, res) => {
+  const { setor } = areaKey.parse(req.query);
+  res.json(await areaOf(canonical(setor)));
+});
+
+/** Salva o assunto do setor. Lista vazia volta ao padrão sugerido. */
+pautasRouter.put('/pautas/area', async (req, res) => {
+  const { setor } = areaKey.parse(req.query);
+  const sector = canonical(setor);
+  const words = z.object({ words: z.array(z.string().trim().min(2).max(60)).max(60) }).parse(req.body).words;
+  if (!words.length) await db.delete(appMeta).where(eq(appMeta.key, `area:${sector}`));
+  else await db.insert(appMeta).values({ key: `area:${sector}`, value: JSON.stringify(words) }).onConflictDoUpdate({ target: appMeta.key, set: { value: JSON.stringify(words) } });
+  res.json(await areaOf(sector));
+});
 
 const subText = (s: SubRow) => `${s.title} ${s.description}`;
 
@@ -94,8 +125,27 @@ pautasRouter.get('/pautas', async (req, res) => {
   const agenda = items.filter((x) => x.noteHit || x.matches.some((s) => !s.done)).sort(order).map(toItem);
   const handled = items.filter((x) => !x.noteHit && x.matches.every((s) => s.done)).sort(order).map(toItem);
 
+  // Sugeridas pelo assunto do setor: ações abertas, fora da pauta, cujo texto trata do que o setor cuida.
+  const area = await areaOf(sector);
+  const taken = new Set(items.map((x) => x.t.id));
+  const suggested = area.words.length
+    ? allTasks
+        .filter((t) => t.status !== 'concluido' && !taken.has(t.id))
+        .map((t) => {
+          const subs = subsByTask.get(t.id) ?? [];
+          const hits = areaHits(`${t.title} ${t.description} ${t.category} ${subs.map((s) => s.title).join(' ')}`, area.words);
+          return { t, subs, hits };
+        })
+        .filter((x) => x.hits.length > 0)
+        .sort((a, b) => prioRank(a.t.priority) - prioRank(b.t.priority) || b.hits.length - a.hits.length || a.t.code - b.t.code)
+        .slice(0, 40)
+        .map((x) => ({ task: brief(x.t, x.subs), hits: x.hits, openImpediments: impByTask.get(x.t.id) ?? [] }))
+    : [];
+
   res.json({
     sector,
+    area,
+    suggested,
     generatedAt: new Date(),
     generatedBy: req.user!.name,
     today: todayLocal(),

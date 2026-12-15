@@ -1468,6 +1468,33 @@ describe('pauta de acompanhamento e relatório mensal', () => {
     await admin.put('/api/admin/acompanhamento/config', { responsavel: '', coordenacao: '', apoio: [] });
   });
 
+  test('a pauta do setor traz sozinha as ações do assunto dele, mesmo sem citar a sigla', async () => {
+    const t = await admin.post('/api/admin/tasks', { title: 'Reserva de espaços para formaturas', category: 'Tema de teste', status: 'a_fazer', priority: 'alta' });
+    assert.equal(t.status, 201);
+    ids.push(t.json.id);
+    let r = await admin.get('/api/admin/pautas?setor=diaci');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.agenda.some((i: any) => i.task.id === t.json.id), false, 'ainda não tem subtarefa de reunião');
+    const hit = r.json.suggested.find((i: any) => i.task.id === t.json.id);
+    assert.ok(hit, 'sugerida pelo assunto da DIACI');
+    assert.ok(hit.hits.length > 0);
+    assert.equal(r.json.area.custom, false);
+
+    // incluir na pauta = criar a subtarefa; a ação passa de sugerida para pauta
+    assert.equal((await admin.post(`/api/admin/tasks/${t.json.id}/subtasks`, { title: 'Reunião com a DIACI' })).status, 201);
+    r = await admin.get('/api/admin/pautas?setor=DIACI');
+    assert.ok(r.json.agenda.some((i: any) => i.task.id === t.json.id));
+    assert.ok(!r.json.suggested.some((i: any) => i.task.id === t.json.id));
+
+    // assunto editável; lista vazia volta ao padrão
+    assert.equal((await admin.put('/api/admin/pautas/area?setor=DIACI', { words: ['palavra-que-nao-existe'] })).status, 200);
+    r = await admin.get('/api/admin/pautas?setor=DIACI');
+    assert.equal(r.json.area.custom, true);
+    assert.equal(r.json.suggested.length, 0);
+    assert.equal((await admin.put('/api/admin/pautas/area?setor=DIACI', { words: [] })).json.custom, false);
+    assert.equal((await anon.put('/api/admin/pautas/area?setor=DIACI', { words: ['x'] })).status, 404);
+  });
+
   test('limpeza', async () => {
     for (const id of ids) assert.equal((await admin.del(`/api/admin/tasks/${id}`)).status, 200);
   });
