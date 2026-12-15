@@ -3,10 +3,16 @@ import { closeDb, initDb } from './db';
 import { ensureMasterKey, seedDemo } from './seed';
 import { createApp } from './app';
 import { activeMailProvider } from './mail';
+import { takeSnapshot } from './followup';
 
 await initDb();
 await ensureMasterKey();
 await seedDemo();
+
+// Fotografia diária das contagens: alimenta a evolução mês a mês do relatório mensal.
+const snapshot = () => takeSnapshot().catch((e) => console.warn('[snapshot]', e));
+void snapshot();
+setInterval(snapshot, 6 * 60 * 60 * 1000).unref();
 
 const server = createApp().listen(env.port, '0.0.0.0', () => {
   console.log(`[server] Campus Ita+ na porta ${env.port} (${env.isProd ? 'produção' : 'desenvolvimento'})`);

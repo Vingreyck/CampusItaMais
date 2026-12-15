@@ -84,6 +84,7 @@ class Browser {
   get = (url: string) => this.req('GET', url);
   post = (url: string, body?: unknown, opts?: { admin?: boolean }) => this.req('POST', url, body ?? {}, opts);
   patch = (url: string, body: unknown) => this.req('PATCH', url, body);
+  put = (url: string, body: unknown) => this.req('PUT', url, body);
   del = (url: string) => this.req('DELETE', url);
 
   async login(key: string) {
@@ -1387,6 +1388,88 @@ describe('pautas de reunião e análise prioritária', () => {
 
   test('limpeza', async () => {
     for (const id of Object.values(ids)) assert.equal((await admin.del(`/api/admin/tasks/${id}`)).status, 200);
+  });
+});
+
+// ------------------------------------------------------------------ pauta de acompanhamento e relatório mensal
+describe('pauta de acompanhamento e relatório mensal', () => {
+  const ids: string[] = [];
+  const mes = todayLocal().slice(0, 7);
+
+  before(async () => {
+    const mk = async (body: object) => {
+      const r = await admin.post('/api/admin/tasks', body);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+      ids.push(r.json.id);
+      return r.json;
+    };
+    const a = await mk({ title: 'Acomp A · reforma urgente', category: 'Tema de teste', status: 'em_analise', priority: 'mais_alta', dependency: 'reitoria', dependencyNote: 'Reitoria' });
+    await admin.post(`/api/admin/tasks/${a.id}/subtasks`, { title: 'Reunião com a SECOMI', dueDate: '2099-01-10' });
+    await admin.post(`/api/admin/tasks/${a.id}/subtasks`, { title: 'Reunião com a COADI', dueDate: '2020-01-10' });
+    const b = await mk({ title: 'Acomp B · baixa prioridade', category: 'Tema de teste', status: 'a_fazer', priority: 'baixa' });
+    await admin.post(`/api/admin/tasks/${b.id}/subtasks`, { title: 'Reunião com a SECOMI', dueDate: '2099-01-10' });
+  });
+
+  test('só quem tem sessão do painel acessa', async () => {
+    for (const url of ['/api/admin/pautas/acompanhamento', `/api/admin/relatorio-mensal?mes=${mes}`, '/api/admin/acompanhamento/config']) {
+      const r = await anon.get(url);
+      assert.equal(r.status, 404, url);
+      assert.deepEqual(r.json, NOT_FOUND);
+    }
+  });
+
+  test('a pauta agrupa as ações urgentes pelos temas do painel e junta as reuniões por setor', async () => {
+    const r = await admin.get('/api/admin/pautas/acompanhamento');
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const topic = r.json.topics.find((t: any) => t.title === 'Tema de teste');
+    assert.ok(topic, 'tema do painel vira tópico da pauta');
+    assert.ok(topic.scope.length > 10);
+    assert.ok(topic.lines.some((l: any) => l.title.includes('Acomp A') && /prioridade altíssima/.test(l.detail) && /Próximo passo/.test(l.detail)));
+    assert.ok(!topic.lines.some((l: any) => l.title.includes('Acomp B')), 'baixa prioridade sem alerta não é urgente');
+    const titles = r.json.topics.map((t: any) => t.title);
+    assert.ok(titles.includes('Agenda de reuniões com setores'));
+    assert.ok(titles.includes('Dependem da Reitoria/UFS'));
+    assert.equal(titles[titles.length - 1], 'Rotina mensal');
+    const agenda = r.json.topics.find((t: any) => t.title === 'Agenda de reuniões com setores');
+    assert.ok(agenda.lines.some((l: any) => l.title === 'SECOMI' && /2 ações em comum/.test(l.detail)), 'SECOMI junta as duas ações');
+    assert.deepEqual(r.json.topics.map((t: any) => t.number), r.json.topics.map((_: any, i: number) => i + 1));
+    assert.equal((await admin.get('/api/admin/pautas/acompanhamento?limite=0')).status, 400);
+  });
+
+  test('o relatório mensal já vem redigido, com números e evolução', async () => {
+    const r = await admin.get(`/api/admin/relatorio-mensal?mes=${mes}`);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.ok(r.json.counts.total >= 2);
+    assert.ok(r.json.texts.apresentacao.includes('Plano de Gestão'));
+    assert.ok(r.json.texts.consideracoes.includes('próximos passos'));
+    assert.ok(r.json.evolution.some((e: any) => e.month === mes));
+    assert.ok(r.json.totals.created >= 2);
+    assert.equal(r.json.edited, false);
+    assert.ok(r.json.meetingsUpcoming.some((m: any) => m.sector === 'SECOMI'));
+    assert.equal((await admin.get('/api/admin/relatorio-mensal?mes=2026-13')).status, 400);
+  });
+
+  test('textos editados ficam salvos; em branco volta ao automático', async () => {
+    assert.equal((await admin.put(`/api/admin/relatorio-mensal/textos?mes=${mes}`, { apresentacao: 'Texto meu.', desenvolvimento: '', consideracoes: '' })).status, 200);
+    let r = await admin.get(`/api/admin/relatorio-mensal?mes=${mes}`);
+    assert.equal(r.json.texts.apresentacao, 'Texto meu.');
+    assert.ok(r.json.texts.desenvolvimento.length > 20, 'campo vazio usa o automático');
+    assert.equal(r.json.edited, true);
+    await admin.put(`/api/admin/relatorio-mensal/textos?mes=${mes}`, { apresentacao: '', desenvolvimento: '', consideracoes: '' });
+    r = await admin.get(`/api/admin/relatorio-mensal?mes=${mes}`);
+    assert.equal(r.json.edited, false);
+  });
+
+  test('responsável, coordenação e apoio administrativo ficam salvos', async () => {
+    const put = await admin.put('/api/admin/acompanhamento/config', { responsavel: 'Fulana', coordenacao: 'Prof. Teste', apoio: ['Fazer X', ''] });
+    assert.equal(put.status, 200, JSON.stringify(put.json));
+    const g = await admin.get('/api/admin/acompanhamento/config');
+    assert.deepEqual([g.json.responsavel, g.json.coordenacao, g.json.apoio], ['Fulana', 'Prof. Teste', ['Fazer X']]);
+    await admin.put('/api/admin/acompanhamento/config', { responsavel: '', coordenacao: '', apoio: [] });
+  });
+
+  test('limpeza', async () => {
+    for (const id of ids) assert.equal((await admin.del(`/api/admin/tasks/${id}`)).status, 200);
   });
 });
 

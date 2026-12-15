@@ -9,7 +9,7 @@ const NAV = [
   { to: '/', label: 'Quadro', icon: SquareKanban, end: true },
   { to: '/mapa', label: 'Mapa do campus', icon: Map },
   { to: '/impedimentos', label: 'Impedimentos', icon: OctagonAlert },
-  { to: '/pautas', label: 'Pautas', icon: Presentation },
+  { to: '/pautas', label: 'Pautas e relatórios', icon: Presentation },
   { to: '/relatorio', label: 'Relatório', icon: FileBarChart },
   { to: '/acessos', label: 'Acessos', icon: KeyRound },
 ];

@@ -26,6 +26,10 @@ Só a planta 3D e o filtro, como pedido:
 - **E-mail com Enter**: em projetos e subtarefas, digite um e-mail e pressione Enter. A pessoa recebe a tarefa na hora.
 - **Mapa do campus**: arraste a bolinha de um projeto da lista até o ponto do campus; no mapa, arraste as bolinhas para ajustar (vista “Planta” ou “3D”).
 - **Relatório** por período (com atalhos) pronto para **imprimir/salvar em PDF**: projetos e etapas concluídos, em andamento, novas ideias e histórico de ações.
+- **Pautas e relatórios** (menu “Pautas e relatórios”), tudo montado sozinho a partir do Painel e pronto para **imprimir/salvar em PDF**:
+  - **Pauta de acompanhamento**: a tabela “Tópico / O que tratar / Encaminhamento” da reunião com a Direção. As ações mais urgentes (prioridade, prazo vencido, impedimentos, dependências, reuniões sem registro) são agrupadas pelos **temas do Painel** (Infraestrutura, Gestão Administrativa e de Pessoal etc.), com o próximo passo de cada uma, as reuniões realizadas, o que depende da Reitoria, os impedimentos e a agenda de reuniões agrupada por setor.
+  - **Relatório mensal**: capa, apresentação, desenvolvimento, quadro de evolução mês a mês, avanços e tabela de reuniões. O texto já vem redigido com os números do mês; pode ser editado, salvo (por mês) ou redigido pela IA (Groq). A evolução usa uma fotografia diária das contagens.
+  - **Pauta por setor** (ex.: reunião com a DIACI = todas as ações com subtarefa “Reunião com a DIACI”) e **Análise por prioridade** (ex.: em análise + altíssima).
 - **Mapeamento de impedimentos** (menu “Impedimentos”): registra os obstáculos que dificultam ou impedem a execução das ações do Plano de Gestão. Cada impedimento tem: **ação vinculada** (escolhida entre as ações já cadastradas, para não duplicar informação; ou o eixo em texto livre), descrição do problema, **categoria** (financeiro, estrutural, administrativo, operacional, outros), **impacto** (baixo, médio, alto), responsável, **providência necessária**, **prazo** e **situação** (em análise, em resolução, resolvido).
   - Painel de indicadores (total, por situação, impacto alto em aberto e prazo vencido; clicar filtra a lista), busca por nome ou descrição, filtros por impacto e categoria, edição e troca rápida de situação.
   - Identificação visual: faixa e etiqueta coloridas por situação, barras de impacto e selo “Atrasado”. Resolvidos vão para o fim da lista.
@@ -81,8 +85,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ## Testes
 
 ```bash
-npm test            # API: 78 cenários (porteiro do painel, quadro, subtarefas, documentos, e-mail, mapa, relatório, acessos, importação do Jira, IA com a Groq simulada)
-npm run test:e2e    # navegador: 31 cenários no build de produção (a Groq é simulada por e2e/fake-groq.mjs) (site público e painel, como uma pessoa usaria)
+npm test            # API: 91 cenários (porteiro do painel, quadro, subtarefas, documentos, e-mail, mapa, relatório, pautas e relatório mensal, acessos, importação do Jira, IA com a Groq simulada)
+npm run test:e2e    # navegador: 39 cenários no build de produção (a Groq é simulada por e2e/fake-groq.mjs) (site público e painel, como uma pessoa usaria)
 ```
 
 No GitHub, os dois rodam sozinhos a cada push (`.github/workflows/ci.yml`).

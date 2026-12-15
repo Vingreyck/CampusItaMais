@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, CalendarDays, Check, ClipboardList, Printer, Users } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Check, ClipboardList, FileText, ListChecks, Printer, Users } from 'lucide-react';
 import { STATUSES, STATUS_LABEL } from '@shared/status';
 import { formatDateTime, formatDay } from '@shared/format';
 import { dependencyMeta } from '@shared/dependency';
@@ -11,12 +11,16 @@ import { PRIORITIES, PriorityIcon, priorityMeta } from './priority';
 import type { Status } from '@shared/types';
 import type { Agenda, AgendaItem, Analysis, MeetingSubtask, Priority, SectorStat } from './types';
 import { Button, inputCls, Spinner } from './ui';
+import { ARTICLE, DocHeader, Kpi } from './docparts';
+import { AcompanhamentoTab } from './AcompanhamentoTab';
+import { MensalTab } from './MensalTab';
 
-type Tab = 'setor' | 'analise';
+type Tab = 'acomp' | 'mensal' | 'setor' | 'analise';
+const TABS: Tab[] = ['acomp', 'mensal', 'setor', 'analise'];
 
 export function PautasPage() {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get('aba') === 'analise' ? 'analise' : 'setor';
+  const tab: Tab = TABS.find((t) => t === params.get('aba')) ?? 'acomp';
   const sector = params.get('setor') ?? '';
   const setTab = (aba: Tab) => setParams((p) => (p.set('aba', aba), p), { replace: true });
   const openSector = (s: string) => setParams({ aba: 'setor', setor: s });
@@ -24,14 +28,19 @@ export function PautasPage() {
   return (
     <div className="scroll-thin h-full overflow-y-auto print:h-auto print:overflow-visible">
       <div className="mx-auto max-w-5xl p-6 print:hidden">
-        <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Pautas e análises</h1>
+        <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Pautas e relatórios</h1>
         <p className="text-sm text-slate-500">Prepare reuniões com os setores e tenha em mãos, em PDF, o que precisa de atenção.</p>
         <div className="mt-4 inline-flex gap-1 rounded-2xl bg-slate-100 p-1">
+          <TabButton active={tab === 'acomp'} onClick={() => setTab('acomp')} icon={<ListChecks className="size-4" />} label="Pauta de acompanhamento" />
+          <TabButton active={tab === 'mensal'} onClick={() => setTab('mensal')} icon={<FileText className="size-4" />} label="Relatório mensal" />
           <TabButton active={tab === 'setor'} onClick={() => setTab('setor')} icon={<Users className="size-4" />} label="Pauta por setor" />
           <TabButton active={tab === 'analise'} onClick={() => setTab('analise')} icon={<ClipboardList className="size-4" />} label="Análise por prioridade" />
         </div>
       </div>
-      {tab === 'setor' ? <SectorTab sector={sector} onPick={openSector} /> : <AnalysisTab onPickSector={openSector} />}
+      {tab === 'acomp' && <AcompanhamentoTab />}
+      {tab === 'mensal' && <MensalTab />}
+      {tab === 'setor' && <SectorTab sector={sector} onPick={openSector} />}
+      {tab === 'analise' && <AnalysisTab onPickSector={openSector} />}
     </div>
   );
 }
@@ -114,28 +123,6 @@ function SectorChip({ s, active, onClick }: { s: SectorStat; active: boolean; on
     </button>
   );
 }
-
-function DocHeader({ title, subtitle, children }: { title: string; subtitle?: React.ReactNode; children?: React.ReactNode }) {
-  return (
-    <header className="flex items-start justify-between gap-6 border-b-2 border-slate-900 pb-5">
-      <div>
-        <p className="text-xs font-bold tracking-[0.18em] text-slate-500 uppercase">Universidade Federal de Sergipe · Campus Prof. Alberto Carvalho</p>
-        <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-slate-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
-        {children}
-      </div>
-      <div className="text-right">
-        <p className="text-lg font-extrabold text-slate-900">
-          Campus Ita<span className="text-sky-500">+</span>
-        </p>
-        <p className="text-xs text-slate-500">Itabaiana/SE</p>
-      </div>
-    </header>
-  );
-}
-
-const ARTICLE =
-  'mx-auto mb-10 max-w-5xl rounded-3xl bg-white p-10 shadow-sm ring-1 ring-slate-200 print:m-0 print:max-w-none print:rounded-none print:p-0 print:shadow-none print:ring-0';
 
 function AgendaDoc({ a, date }: { a: Agenda; date: string }) {
   return (
@@ -267,17 +254,6 @@ function Sub({ s }: { s: MeetingSubtask }) {
         {s.description && <span className="block text-xs text-slate-500 no-underline">{s.description}</span>}
       </span>
     </li>
-  );
-}
-
-function Kpi({ label, value, tone }: { label: string; value: number; tone?: string }) {
-  return (
-    <div className="print-avoid-break rounded-2xl p-4 ring-1 ring-slate-200">
-      <p className="text-3xl font-extrabold tracking-tight" style={{ color: tone ?? '#0f172a' }}>
-        {value}
-      </p>
-      <p className="text-xs font-semibold text-slate-500">{label}</p>
-    </div>
   );
 }
 

@@ -292,7 +292,7 @@ test('o site público mostra o projeto novo na cor amarela, com checklist e capa
 
 test('relatório do período, pronto para imprimir', async ({ page }) => {
   await enter(page);
-  await page.getByRole('link', { name: 'Relatório' }).click();
+  await page.getByRole('link', { name: 'Relatório', exact: true }).click();
   await page.getByRole('button', { name: 'Este ano' }).click();
   const doc = page.locator('article');
   await expect(doc.getByRole('heading', { name: 'Relatório de atividades' })).toBeVisible();

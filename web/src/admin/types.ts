@@ -197,3 +197,72 @@ export interface Analysis {
   sectors: SectorStat[];
   items: { task: TaskSummary; subtasks: MeetingSubtask[]; sectors: string[]; alerts: string[]; openImpediments: string[] }[];
 }
+
+export interface FollowLine {
+  code?: number;
+  title: string;
+  detail: string;
+}
+export interface FollowTopic {
+  number: number;
+  title: string;
+  scope: string;
+  lines: FollowLine[];
+  more: number;
+}
+export interface FollowupConfig {
+  responsavel: string;
+  coordenacao: string;
+  apoio: string[];
+}
+export interface MonthCounts {
+  date: string;
+  total: number;
+  ideia: number;
+  a_fazer: number;
+  em_andamento: number;
+  em_analise: number;
+  concluido: number;
+  stepsTotal: number;
+  stepsDone: number;
+}
+export interface Followup {
+  generatedAt: string;
+  generatedBy: string;
+  today: string;
+  counts: MonthCounts;
+  topics: FollowTopic[];
+  limit: number;
+  config: FollowupConfig;
+}
+export interface MeetingRow {
+  date: string | null;
+  sector: string;
+  topics: string[];
+  status: string;
+}
+export interface MonthTexts {
+  apresentacao: string;
+  desenvolvimento: string;
+  consideracoes: string;
+}
+export interface Monthly {
+  month: string;
+  monthLabel: string;
+  from: string;
+  to: string;
+  today: string;
+  generatedAt: string;
+  generatedBy: string;
+  counts: MonthCounts;
+  evolution: (MonthCounts & { month: string })[];
+  totals: { activities: number; created: number; completed: number; completedSubtasks: number; meetingsDone: number };
+  advances: { completedTasks: { code: number; title: string; date: string | null }[]; meetingsDone: MeetingRow[] };
+  meetingsMonth: MeetingRow[];
+  meetingsUpcoming: MeetingRow[];
+  defaults: MonthTexts;
+  texts: MonthTexts;
+  edited: boolean;
+  config: FollowupConfig;
+  ai: boolean;
+}
