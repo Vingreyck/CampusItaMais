@@ -9,7 +9,7 @@ test.describe('site público', () => {
     await page.goto('/');
     await expect(page.locator('canvas')).toBeVisible();
     await expect(filter(page).getByRole('button')).toHaveCount(3);
-    await expect(filter(page).getByRole('button', { name: 'Ideias e planejamento: 5 projeto(s)' })).toBeVisible();
+    await expect(filter(page).getByRole('button', { name: 'Planejamento: 5 projeto(s)' })).toBeVisible();
     await expect(filter(page).getByRole('button', { name: 'Em andamento: 4 projeto(s)' })).toBeVisible();
     await expect(filter(page).getByRole('button', { name: 'Concluídos: 5 projeto(s)' })).toBeVisible();
 
@@ -26,7 +26,7 @@ test.describe('site público', () => {
   test('cada bolinha filtra os projetos da sua cor', async ({ page }) => {
     await page.goto('/');
     for (const [name, count, sample] of [
-      ['Ideias e planejamento: 5 projeto(s)', 5, 'Usina solar fotovoltaica'],
+      ['Planejamento: 5 projeto(s)', 5, 'Usina solar fotovoltaica'],
       ['Em andamento: 4 projeto(s)', 4, 'Reforma e ampliação da Biblioteca'],
       ['Concluídos: 5 projeto(s)', 5, 'Wi-Fi em todo o campus'],
     ] as const) {

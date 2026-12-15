@@ -9,11 +9,10 @@ export class HttpError extends Error {
 
 export const notFound = (what = 'Registro') => new HttpError(404, `${what} não encontrado(a)`);
 
-export const STATUSES = ['ideia', 'a_fazer', 'em_andamento', 'em_analise', 'concluido'] as const;
+export const STATUSES = ['a_fazer', 'em_andamento', 'em_analise', 'concluido'] as const;
 export type Status = (typeof STATUSES)[number];
 
 export const STATUS_LABEL: Record<Status, string> = {
-  ideia: 'Ideias',
   a_fazer: 'A fazer',
   em_andamento: 'Em andamento',
   em_analise: 'Em análise',
@@ -23,7 +22,6 @@ export const STATUS_LABEL: Record<Status, string> = {
 export type PublicGroup = 'planejado' | 'andamento' | 'concluido';
 
 export const PUBLIC_GROUP: Record<Status, PublicGroup> = {
-  ideia: 'planejado',
   a_fazer: 'planejado',
   em_andamento: 'andamento',
   em_analise: 'andamento',

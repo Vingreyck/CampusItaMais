@@ -13,7 +13,7 @@ import type { Priority } from './types';
 import { Button, inputCls, Label } from './ui';
 
 /** Diálogo "Criar" no estilo do Jira (atalho C), com opção "Criar outro". */
-export function CreateTaskDialog({ initialStatus = 'ideia', categories, onClose }: { initialStatus?: Status; categories: string[]; onClose: () => void }) {
+export function CreateTaskDialog({ initialStatus = 'a_fazer', categories, onClose }: { initialStatus?: Status; categories: string[]; onClose: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const titleRef = useRef<HTMLInputElement>(null);

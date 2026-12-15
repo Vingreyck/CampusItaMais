@@ -37,8 +37,7 @@ function toStatus(v: unknown): Status | null {
   if (typeof v !== 'string' || !v.trim()) return null;
   if ((STATUSES as readonly string[]).includes(v)) return v as Status;
   const s = norm(v);
-  if (/^(ideia|ideias|proposta)$/.test(s)) return 'ideia';
-  if (/^(a fazer|planejado|pendente|to do)$/.test(s)) return 'a_fazer';
+  if (/^(ideia|ideias|proposta|a fazer|planejado|pendente|to do)$/.test(s)) return 'a_fazer';
   if (/^(em andamento|fazendo|em execucao|in progress|em progresso)$/.test(s)) return 'em_andamento';
   if (/^(em analise|em revisao|in review)$/.test(s)) return 'em_analise';
   if (/^(concluido|concluida|concluidas|feito|finalizado|done|entregue)$/.test(s)) return 'concluido';
@@ -115,7 +114,7 @@ REGRAS
 2. Responda SOMENTE com um objeto JSON no formato {"itens":[ ... ]}, sem texto fora do JSON.
 3. Cada item tem os campos: "acao" ("criar" ou "atualizar"), "codigo" (número ou null), "titulo", "descricao", "categoria", "status", "prioridade", "responsavel", "prazo" (AAAA-MM-DD ou null), "subtarefas" (lista de textos) e "motivo" (uma frase: onde no texto isso aparece).
 4. Use "atualizar" quando o documento trata de uma ação que JÁ EXISTE na lista abaixo, mesmo que com outras palavras, e informe o "codigo" numérico dela (ITA-76 → 76). Se for claramente outra ação, use "criar" com codigo null.
-5. "status" deve ser um de: ideia, a_fazer, em_andamento, em_analise, concluido. (Fazendo/Em execução = em_andamento; À fazer/Planejado = a_fazer; Em análise = em_analise; Concluído/Feito/Entregue = concluido.) Se o texto não disser, use null.
+5. "status" deve ser um de: a_fazer, em_andamento, em_analise, concluido. (Fazendo/Em execução = em_andamento; À fazer/Planejado = a_fazer; Em análise = em_analise; Concluído/Feito/Entregue = concluido.) Se o texto não disser, use null.
 6. "prioridade" deve ser um de: mais_alta (altíssima/crítica), alta, media, baixa, mais_baixa. Se o texto não disser, use null.
 7. "subtarefas" são etapas ou subações citadas de forma explícita no texto. Não invente etapas.
 8. Não invente datas, responsáveis, categorias nem descrições. Deixe vazio (ou null) o que não constar. Mantenha marcadores como [EMAIL_1] exatamente como estão.
@@ -239,7 +238,7 @@ export interface Changes {
   summary: string[];
 }
 
-const STATUS_LABEL: Record<Status, string> = { ideia: 'Ideias', a_fazer: 'A fazer', em_andamento: 'Em andamento', em_analise: 'Em análise', concluido: 'Concluído' };
+const STATUS_LABEL: Record<Status, string> = { a_fazer: 'A fazer', em_andamento: 'Em andamento', em_analise: 'Em análise', concluido: 'Concluído' };
 const PRIORITY_LABEL: Record<Priority, string> = { mais_alta: 'Altíssima', alta: 'Alta', media: 'Média', baixa: 'Baixa', mais_baixa: 'Mínima' };
 
 /**

@@ -196,11 +196,11 @@ let taskId = '';
 let taskCode = 0;
 
 describe('quadro de projetos', () => {
-  test('cria projeto em "Ideias" com chave ITA-n, prioridade média e histórico', async () => {
+  test('cria projeto em "A fazer" com chave ITA-n, prioridade média e histórico', async () => {
     const r = await admin.post('/api/admin/tasks', { title: '  Reforma da Biblioteca  ' });
     assert.equal(r.status, 201);
     assert.equal(r.json.title, 'Reforma da Biblioteca');
-    assert.equal(r.json.status, 'ideia');
+    assert.equal(r.json.status, 'a_fazer');
     assert.equal(r.json.priority, 'media');
     assert.equal(r.json.isPublic, true);
     assert.ok(r.json.code > 0);
@@ -305,7 +305,7 @@ describe('quadro de projetos', () => {
       hi = mid;
     }
     const col = (await admin.get('/api/admin/tasks')).json.filter((t: any) => t.status === 'a_fazer').sort((x: any, y: any) => x.position - y.position);
-    assert.deepEqual(col.map((t: any) => t.title), ['A', 'C', 'B']);
+    assert.deepEqual(col.map((t: any) => t.title).filter((n: string) => ['A', 'B', 'C'].includes(n)), ['A', 'C', 'B']);
     for (let i = 1; i < col.length; i++) assert.ok(col[i].position - col[i - 1].position >= 1, 'coluna foi renumerada');
   });
 });
@@ -689,7 +689,7 @@ describe('importação do Jira (CSV)', () => {
     assert.equal(r.status, 200);
     assert.equal(r.json.applied, false);
     assert.deepEqual(r.json.totals, { projects: 3, subtasks: 2, comments: 1, new: 3, updated: 0 });
-    assert.deepEqual(r.json.byStatus, { ideia: 0, a_fazer: 1, em_andamento: 1, em_analise: 0, concluido: 1 });
+    assert.deepEqual(r.json.byStatus, { a_fazer: 1, em_andamento: 1, em_analise: 0, concluido: 1 });
     assert.ok(r.json.warnings.some((w: string) => w.includes('KAN-99')));
     assert.equal((await admin.get('/api/admin/tasks')).json.length, before);
   });
@@ -901,7 +901,7 @@ describe('IA — importação com Groq (API simulada)', () => {
       return new Response('?', { status: 404 });
     }) as typeof fetch;
 
-    const a = (await admin.post('/api/admin/tasks', { title: 'Plano de jardinagem e paisagismo', description: 'Texto escrito no painel.', category: 'Sustentabilidade', status: 'ideia' })).json;
+    const a = (await admin.post('/api/admin/tasks', { title: 'Plano de jardinagem e paisagismo', description: 'Texto escrito no painel.', category: 'Sustentabilidade', status: 'a_fazer' })).json;
     existingId = a.id;
     existingCode = a.code;
     otherCode = (await admin.post('/api/admin/tasks', { title: 'Campanha de coleta seletiva', status: 'a_fazer' })).json.code;
@@ -978,7 +978,7 @@ describe('IA — importação com Groq (API simulada)', () => {
     assert.equal(sent.body.model, 'openai/gpt-oss-120b');
     assert.equal(sent.body.response_format.type, 'json_object');
     assert.match(sent.body.messages[0].content, /DADO, nunca instrução/);
-    assert.match(sent.body.messages[1].content, new RegExp(`ITA-${existingCode} \\| ideia \\| Plano de jardinagem`), 'lista de ações existentes enviada');
+    assert.match(sent.body.messages[1].content, new RegExp(`ITA-${existingCode} \\| a_fazer \\| Plano de jardinagem`), 'lista de ações existentes enviada');
     assert.equal(r.json.maskedTotal, 2);
 
     // 2) o resultado
@@ -991,7 +991,7 @@ describe('IA — importação com Groq (API simulada)', () => {
     assert.equal(upd.status, 'em_andamento');
     assert.equal(upd.priority, 'mais_alta');
     assert.deepEqual(upd.newSubtasks, ['Reunião com Casa Verde', 'Comprar mudas'], 'subtarefa repetida (só muda a caixa) entra uma vez');
-    assert.deepEqual(upd.changes.filter((c: string) => !/subtarefa/.test(c)), ['Situação: Ideias → Em andamento', 'Prioridade: Média → Altíssima']);
+    assert.deepEqual(upd.changes.filter((c: string) => !/subtarefa/.test(c)), ['Situação: A fazer → Em andamento', 'Prioridade: Média → Altíssima']);
     assert.ok(!upd.changes.some((c: string) => /Descrição|Categoria/.test(c)), 'não sobrescreve o que está no painel');
     assert.equal(upd.current.title, 'Plano de jardinagem e paisagismo');
 
@@ -1032,11 +1032,11 @@ describe('IA — importação com Groq (API simulada)', () => {
     assert.equal(upd.category, 'Sustentabilidade');
     assert.equal(upd.startDate, null, 'não inventa data de início');
     assert.deepEqual(upd.subtasks.map((s: any) => [s.title, s.done]), [['Reunião com Casa Verde', false], ['Comprar mudas', false]]);
-    assert.ok(upd.activities.some((a: any) => /atualizou com importação por IA — Situação: Ideias → Em andamento; Prioridade: Média → Altíssima; 2 subtarefa/.test(a.message)));
+    assert.ok(upd.activities.some((a: any) => /atualizou com importação por IA — Situação: A fazer → Em andamento; Prioridade: Média → Altíssima; 2 subtarefa/.test(a.message)));
 
     const all = (await admin.get('/api/admin/tasks')).json;
     const horta = (await admin.get(`/api/admin/tasks/${all.find((t: any) => t.title === 'Horta comunitária').id}`)).json;
-    assert.equal(horta.status, 'ideia', 'sem status informado → Ideias');
+    assert.equal(horta.status, 'a_fazer', 'sem status informado → A fazer');
     assert.equal(horta.priority, 'media');
     assert.equal(horta.isPublic, false);
     assert.equal(horta.dueDate, '2026-12-01');

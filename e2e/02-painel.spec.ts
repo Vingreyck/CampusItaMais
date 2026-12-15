@@ -30,8 +30,7 @@ test('link-chave abre o painel e a chave some da barra de endereço', async ({ p
   await enter(page);
   expect(page.url()).not.toContain(MASTER_KEY);
   for (const [label, count] of [
-    ['Ideias', '3'],
-    ['A fazer', '2'],
+    ['A fazer', '5'],
     ['Em andamento', '3'],
     ['Em análise', '1'],
     ['Concluído', '5'],
@@ -64,10 +63,10 @@ test('criar projeto pelo atalho C, como no Jira', async ({ page }) => {
 
 test('criação rápida no pé da coluna e busca com /', async ({ page }) => {
   await enter(page);
-  await column(page, 'Ideias').getByRole('button', { name: 'Criar' }).click();
-  await page.getByLabel('Novo projeto em Ideias').fill('Ideia rápida E2E');
+  await column(page, 'A fazer').getByRole('button', { name: 'Criar' }).click();
+  await page.getByLabel('Novo projeto em A fazer').fill('Ideia rápida E2E');
   await page.keyboard.press('Enter');
-  await expect(column(page, 'Ideias')).toContainText('Ideia rápida E2E');
+  await expect(column(page, 'A fazer')).toContainText('Ideia rápida E2E');
 
   await page.keyboard.press('Escape');
   await page.locator('body').click({ position: { x: 5, y: 5 } });

@@ -350,7 +350,7 @@ function ItemCard({ item: it, checked, onToggle }: { item: AiItem; checked: bool
           {!isNew && it.current && it.current.title !== it.title && <p className="text-xs text-slate-400">No quadro: {it.current.title}</p>}
           {isNew && (
             <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
-              {!it.status && <span>entra em Ideias</span>}
+              {!it.status && <span>entra em A fazer</span>}
               {it.category && <span>{it.category}</span>}
               {it.responsibleName && (
                 <span className="flex items-center gap-1">

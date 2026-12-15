@@ -115,7 +115,7 @@ const DEMO: DemoTask[] = [
   },
   {
     title: 'Usina solar fotovoltaica',
-    status: 'ideia',
+    status: 'a_fazer',
     category: 'Sustentabilidade',
     description: 'Estudo para instalação de painéis solares capazes de suprir parte do consumo de energia do campus.',
     responsibleName: '',
@@ -152,7 +152,7 @@ const DEMO: DemoTask[] = [
   },
   {
     title: 'Cobertura do palco ao ar livre',
-    status: 'ideia',
+    status: 'a_fazer',
     category: 'Esporte e lazer',
     description: 'Cobertura metálica e nova iluminação do palco ao ar livre e da arquibancada, permitindo eventos em dias de chuva e à noite.',
     responsibleName: '',
@@ -237,7 +237,7 @@ const DEMO: DemoTask[] = [
   },
   {
     title: 'Reuso da água da chuva',
-    status: 'ideia',
+    status: 'a_fazer',
     category: 'Sustentabilidade',
     description: 'Captação da água da chuva dos telhados para irrigação dos jardins e descargas.',
     responsibleName: '',

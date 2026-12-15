@@ -86,7 +86,7 @@ tasksRouter.get('/tasks', async (_req, res) => {
 
 tasksRouter.post('/tasks', async (req, res) => {
   const data = createTaskSchema.parse(req.body);
-  const status = data.status ?? 'ideia';
+  const status = data.status ?? 'a_fazer';
   const [created] = await db
     .insert(tasks)
     .values({

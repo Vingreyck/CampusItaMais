@@ -81,7 +81,7 @@ function ReportDocument({ report: r, showActivities }: { report: Report; showAct
     { label: 'Projetos concluídos', value: r.summary.completedTasks, color: GROUPS.concluido.color },
     { label: 'Etapas concluídas', value: r.summary.completedSubtasks, color: '#0ea5e9' },
     { label: 'Em andamento hoje', value: r.summary.inProgress, color: GROUPS.andamento.color },
-    { label: 'Novos projetos e ideias', value: r.summary.createdTasks, color: GROUPS.planejado.color },
+    { label: 'Novos projetos', value: r.summary.createdTasks, color: GROUPS.planejado.color },
   ];
   const subsByTask = new Map<number, Report['completedSubtasks']>();
   for (const s of r.completedSubtasks) subsByTask.set(s.taskCode, [...(subsByTask.get(s.taskCode) ?? []), s]);
@@ -165,7 +165,7 @@ function ReportDocument({ report: r, showActivities }: { report: Report; showAct
         ))}
       </ReportSection>
 
-      <ReportSection title="Novos projetos e ideias registrados no período" empty="Nenhum projeto registrado neste período." count={r.createdTasks.length}>
+      <ReportSection title="Novos projetos registrados no período" empty="Nenhum projeto registrado neste período." count={r.createdTasks.length}>
         <ul className="space-y-1.5">
           {r.createdTasks.map((t) => (
             <li key={t.id} className="flex items-center gap-2 text-sm">

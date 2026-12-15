@@ -61,7 +61,6 @@ type Board = Awaited<ReturnType<typeof loadBoard>>;
 
 export interface Counts {
   total: number;
-  ideia: number;
   a_fazer: number;
   em_andamento: number;
   em_analise: number;

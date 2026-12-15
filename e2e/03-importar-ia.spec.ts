@@ -95,7 +95,7 @@ test('arquivo: envia um CSV e a IA lê o conteúdo', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Analisar com IA' }).click();
   const preview = dialog.getByRole('region', { name: 'Prévia da IA' });
   await expect(preview.getByText('Horta comunitária (arquivo)')).toBeVisible();
-  await expect(preview.getByText('entra em Ideias')).toBeVisible();
+  await expect(preview.getByText('entra em A fazer')).toBeVisible();
   await expect(preview.getByText('em texto')).toBeVisible();
 
   // "Voltar ao texto" não perde nada; remover o arquivo desliga o botão

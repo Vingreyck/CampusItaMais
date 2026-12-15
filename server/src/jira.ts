@@ -134,8 +134,7 @@ function buildIndex(header: string[]) {
 
 export function mapStatus(raw: string, category = ''): Status {
   const s = norm(raw);
-  if (/^(ideia|ideias|backlog|proposta|propostas)$/.test(s)) return 'ideia';
-  if (/^(a fazer|to do|todo|tarefas pendentes|pendente|aberto|open|selecionado para desenvolvimento|planejado)$/.test(s)) return 'a_fazer';
+  if (/^(ideia|ideias|backlog|proposta|propostas|a fazer|to do|todo|tarefas pendentes|pendente|aberto|open|selecionado para desenvolvimento|planejado)$/.test(s)) return 'a_fazer';
   if (/^(em andamento|in progress|fazendo|em execucao|em progresso|doing)$/.test(s)) return 'em_andamento';
   if (/^(em analise|em revisao|in review|review|revisao|em validacao|em aprovacao|aguardando)$/.test(s)) return 'em_analise';
   if (/^(concluido|concluida|concluidos|done|feito|finalizado|resolvido|fechado|closed|completo|entregue)$/.test(s)) return 'concluido';

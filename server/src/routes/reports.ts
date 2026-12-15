@@ -60,7 +60,7 @@ reportsRouter.get('/reports', async (req, res) => {
   const completedTasks = allTasks.filter((t) => t.status === 'concluido' && inDay(t.completedAt)).map(withSubs);
   const createdTasks = allTasks.filter((t) => inTs(t.createdAt)).map(withSubs);
   const inProgress = allTasks.filter((t) => t.status === 'em_andamento' || t.status === 'em_analise').map(withSubs);
-  const planned = allTasks.filter((t) => t.status === 'ideia' || t.status === 'a_fazer').map(withSubs);
+  const planned = allTasks.filter((t) => t.status === 'a_fazer').map(withSubs);
 
   const taskById = new Map(allTasks.map((t) => [t.id, t]));
   const completedSubtasks = allSubs

@@ -87,7 +87,7 @@ export function BoardPage() {
       if (modalOpen || creating || importing || importingAi || isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
-        setCreating('ideia');
+        setCreating('a_fazer');
       } else if (e.key === '/') {
         e.preventDefault();
         searchRef.current?.focus();
@@ -188,7 +188,7 @@ export function BoardPage() {
         <Button variant="secondary" onClick={() => setImporting(true)}>
           <Upload className="size-4" /> Importar do Jira
         </Button>
-        <Button onClick={() => setCreating('ideia')}>
+        <Button onClick={() => setCreating('a_fazer')}>
           <Plus className="size-4" /> Criar
         </Button>
       </header>

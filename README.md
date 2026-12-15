@@ -7,12 +7,12 @@ Campus 3D da **UFS – Campus Prof. Alberto Carvalho (Itabaiana/SE)** mostrando 
 ### Site público (`/`)
 Só a planta 3D e o filtro, como pedido:
 
-- **Filtro de 3 bolinhas** (canto inferior esquerdo): 🔴 ideias e planejamento · 🟡 em andamento · 🟢 concluídos. Clicar numa bolinha mostra no campus só os projetos daquela cor e abre a lista deles.
+- **Filtro de 3 bolinhas** (canto inferior esquerdo): 🔴 planejamento (a fazer) · 🟡 em andamento · 🟢 concluídos. Clicar numa bolinha mostra no campus só os projetos daquela cor e abre a lista deles.
 - **Clique num projeto**: a câmera voa até o local, um feixe de luz marca o ponto e abre o painel com descrição, progresso, **checklist das subtarefas** (com datas), fotos e documentos públicos.
 - Link direto por projeto: `/projeto/<id>` (botão “Compartilhar”).
 
 ### Painel de gestão (`/admin`) — aplicativo separado, sem login, no estilo do Jira
-- **Quadro** com as colunas *Ideias → A fazer → Em andamento → Em análise → Concluído*. Os cartões se movem arrastando com o mouse ou pelo teclado (Espaço, setas, Espaço). Cada coluna aparece no site com a cor do seu grupo: Ideias e A fazer em 🔴, Em andamento e Em análise em 🟡, Concluído em 🟢.
+- **Quadro** com as colunas *A fazer → Em andamento → Em análise → Concluído* (não há coluna “Ideias”: o próprio Plano de Gestão já é a ideia). Os cartões se movem arrastando com o mouse ou pelo teclado (Espaço, setas, Espaço). Cada coluna aparece no site com a cor do seu grupo: A fazer em 🔴, Em andamento e Em análise em 🟡, Concluído em 🟢.
 - **Cartões** com chave `ITA-n`, prioridade, progresso das subtarefas, anexos, prazo (vermelho se atrasado), responsável e se está no mapa. O menu “…” do cartão traz: abrir, copiar link do site, posicionar no mapa, mover para o topo/fim e excluir.
 - **Criar**: diálogo completo (atalho `C`, opção “Criar outro”) ou criação rápida no pé de cada coluna.
 - **Filtros rápidos**: busca (atalho `/`), responsável (avatares), categoria, “Sem local no mapa”, “Dependem de terceiros”, “Ocultos do site”.
@@ -25,7 +25,7 @@ Só a planta 3D e o filtro, como pedido:
   - **Atividade** com abas **Comentários** (atalho `M`; `Ctrl+Enter` salva) e **Histórico** (cada alteração registrada).
 - **E-mail com Enter**: em projetos e subtarefas, digite um e-mail e pressione Enter. A pessoa recebe a tarefa na hora.
 - **Mapa do campus**: arraste a bolinha de um projeto da lista até o ponto do campus; no mapa, arraste as bolinhas para ajustar (vista “Planta” ou “3D”).
-- **Relatório** por período (com atalhos) pronto para **imprimir/salvar em PDF**: projetos e etapas concluídos, em andamento, novas ideias e histórico de ações.
+- **Relatório** por período (com atalhos) pronto para **imprimir/salvar em PDF**: projetos e etapas concluídos, em andamento, novos projetos e histórico de ações.
 - **Pautas e relatórios** (menu “Pautas e relatórios”), tudo montado sozinho a partir do Painel e pronto para **imprimir/salvar em PDF**:
   - **Pauta de acompanhamento**: a tabela “Tópico / O que tratar / Encaminhamento” da reunião com a Direção. As ações mais urgentes (prioridade, prazo vencido, impedimentos, dependências, reuniões sem registro) são agrupadas pelos **temas do Painel** (Infraestrutura, Gestão Administrativa e de Pessoal etc.), com o próximo passo de cada uma, as reuniões realizadas, o que depende da Reitoria, os impedimentos e a agenda de reuniões agrupada por setor.
   - **Relatório mensal**: capa, apresentação, desenvolvimento, quadro de evolução mês a mês, avanços e tabela de reuniões. O texto já vem redigido com os números do mês; pode ser editado, salvo (por mês) ou redigido pela IA (Groq). A evolução usa uma fotografia diária das contagens.

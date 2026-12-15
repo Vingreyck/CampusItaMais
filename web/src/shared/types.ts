@@ -1,4 +1,4 @@
-export type Status = 'ideia' | 'a_fazer' | 'em_andamento' | 'em_analise' | 'concluido';
+export type Status = 'a_fazer' | 'em_andamento' | 'em_analise' | 'concluido';
 export type PublicGroup = 'planejado' | 'andamento' | 'concluido';
 export type Dependency = 'nenhuma' | 'outro_setor' | 'reitoria' | 'externo';
 

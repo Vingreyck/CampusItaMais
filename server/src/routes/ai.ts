@@ -203,7 +203,7 @@ aiRouter.post('/ai/apply', async (req, res) => {
         result.updated++;
         result.details.push({ code: row.code, title: row.title, action: 'update' });
       } else {
-        const status = it.status ?? 'ideia';
+        const status = it.status ?? 'a_fazer';
         const [row] = await tx
           .insert(tasks)
           .values({
