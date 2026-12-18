@@ -291,6 +291,32 @@ export interface AgendaMeeting {
   result: string;
   closedAt: string | null;
   createdByName: string;
+  recording?: { id: string; status: RecordingStatus } | null;
+}
+export type RecordingStatus = 'gravando' | 'processando' | 'pronto' | 'aplicado' | 'erro';
+export interface RecordingProposal {
+  withWhom: string | null;
+  summary: string;
+  decisions: string[];
+  actions: { what: string; who: string | null; due: string | null }[];
+  complete: { subtaskId: string; title: string; taskId: string; taskCode: number; taskTitle: string }[];
+  newSteps: { taskId: string; taskCode: number; taskTitle: string; title: string; responsibleName: string; dueDate: string | null }[];
+  meetings: { date: string; time: string; withWhom: string; notes: string }[];
+  personal: string[];
+  tasks: { id: string; code: number; title: string }[];
+  ata: string;
+}
+export interface Recording {
+  id: string;
+  meetingId: string;
+  status: RecordingStatus;
+  step: string;
+  error: string;
+  adhoc: boolean;
+  durationS: number;
+  parts: { total: number; done: number; seqs: number[] };
+  hasTranscript: boolean;
+  proposal: RecordingProposal | null;
 }
 export interface MeetingPautaItem {
   task: { id: string; code: number; title: string; priority: Priority; status: Status };

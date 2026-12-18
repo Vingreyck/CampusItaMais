@@ -4,10 +4,13 @@ import { ensureMasterKey, seedDemo } from './seed';
 import { createApp } from './app';
 import { activeMailProvider } from './mail';
 import { takeSnapshot } from './followup';
+import { resumeRecordings } from './meetingAi';
 
 await initDb();
 await ensureMasterKey();
 await seedDemo();
+// Gravações de reunião que estavam sendo transcritas/resumidas quando o servidor reiniciou
+void resumeRecordings().catch((e) => console.warn('[gravação]', e));
 
 // Fotografia diária das contagens: alimenta a evolução mês a mês do relatório mensal.
 const snapshot = () => takeSnapshot().catch((e) => console.warn('[snapshot]', e));

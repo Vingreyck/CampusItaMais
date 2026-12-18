@@ -28,13 +28,23 @@ async function groqFetch(path: string, init: RequestInit, attempt = 0): Promise<
   return res;
 }
 
+/** Limite por minuto/hora da Groq: quem processa em segundo plano espera `retryAfter` segundos e tenta de novo. */
+export class RateLimitError extends HttpError {
+  constructor(
+    message: string,
+    public retryAfter: number,
+  ) {
+    super(429, message);
+  }
+}
+
 async function failure(res: Response): Promise<never> {
   const body = (await res.text()).slice(0, 300);
   console.error(`[ia] Groq respondeu ${res.status}: ${body}`);
   if (res.status === 401 || res.status === 403) throw new HttpError(502, 'A chave da Groq foi recusada. Confira o GROQ_API_KEY no Railway.');
   if (res.status === 429) {
     const wait = Number(res.headers.get('retry-after'));
-    throw new HttpError(429, `O limite gratuito da Groq foi atingido${wait ? `. Tente de novo em ${wait} segundos` : '. Tente de novo em alguns minutos'}.`);
+    throw new RateLimitError(`O limite gratuito da Groq foi atingido${wait ? `. Tente de novo em ${wait} segundos` : '. Tente de novo em alguns minutos'}.`, wait || 0);
   }
   if (res.status === 413) throw new HttpError(413, 'O conteúdo é grande demais para a Groq. Envie um trecho menor.');
   throw new HttpError(502, 'A Groq não conseguiu responder agora. Tente de novo em instantes.');
@@ -60,13 +70,13 @@ export const resetModelCache = () => {
 };
 
 /** Pede uma resposta em JSON. Devolve o objeto já convertido (a validação do conteúdo é de quem chamou). */
-export async function chatJson(system: string, user: string): Promise<unknown> {
+export async function chatJson(system: string, user: string, opts: { maxTokens?: number } = {}): Promise<unknown> {
   const { id } = await resolveModel();
   if (!id) throw new HttpError(502, 'Nenhum modelo de conversa está disponível na sua conta da Groq.');
   const body = {
     model: id,
     temperature: 0,
-    max_tokens: 4000,
+    max_tokens: opts.maxTokens ?? 4000,
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: system },
@@ -114,16 +124,41 @@ async function parseChat(res: Response): Promise<unknown> {
   }
 }
 
-/** Transcreve áudio em português (Whisper). */
-export async function transcribe(audio: Buffer, filename: string, mimetype: string): Promise<string> {
+/**
+ * Trechos que o Whisper costuma "inventar" em silêncio ou ruído (legendas de vídeo do YouTube etc.).
+ * Um trecho inteiro com só isso é descartado.
+ */
+const HALLUCINATION = /(legendas?\s+(pela|por)\s+comunidade|amara\.org|obrigad[oa]s?\s+por\s+assistir|inscreva-se\s+no\s+canal|ative\s+o\s+sininho|legendado\s+por|tradução\s+e\s+legendas|^\W*(♪|música)\W*$|^\W*(tchau|obrigad[oa])\W*$)/i;
+
+type WhisperSegment = { text?: string; no_speech_prob?: number; compression_ratio?: number };
+
+/** Junta os segmentos do Whisper descartando silêncio, repetição em laço e alucinações conhecidas. */
+export function cleanSegments(segments: WhisperSegment[]): string {
+  return segments
+    .filter((s) => (s.no_speech_prob ?? 0) < 0.8 && (s.compression_ratio ?? 0) < 2.6)
+    .map((s) => (s.text ?? '').trim())
+    .filter((t) => t && !HALLUCINATION.test(t))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Transcreve áudio em português (Whisper). `prompt` dá o vocabulário (siglas dos setores, nomes) e o fim do
+ * trecho anterior, o que melhora muito a grafia; `clean` descarta silêncio e alucinações (reuniões longas).
+ */
+export async function transcribe(audio: Buffer, filename: string, mimetype: string, opts: { prompt?: string; clean?: boolean } = {}): Promise<string> {
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(audio)], { type: mimetype || 'audio/webm' }), filename || 'audio.webm');
   form.append('model', env.ai.sttModel);
   form.append('language', 'pt');
-  form.append('response_format', 'json');
+  form.append('response_format', opts.clean ? 'verbose_json' : 'json');
   form.append('temperature', '0');
+  if (opts.prompt) form.append('prompt', opts.prompt.slice(0, 800));
   const res = await groqFetch('/audio/transcriptions', { method: 'POST', headers: headers(false), body: form });
   if (!res.ok) return failure(res);
-  const data = (await res.json()) as { text?: string };
-  return (data.text ?? '').trim();
+  const data = (await res.json()) as { text?: string; segments?: WhisperSegment[] };
+  if (opts.clean && Array.isArray(data.segments)) return cleanSegments(data.segments);
+  const text = (data.text ?? '').trim();
+  return opts.clean && HALLUCINATION.test(text) && text.length < 80 ? '' : text;
 }

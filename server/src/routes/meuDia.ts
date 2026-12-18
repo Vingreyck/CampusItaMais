@@ -12,7 +12,9 @@ import { activities, agenda, comments, personalItems, subtasks, tasks } from '..
 import { loadBoard, urgency } from '../followup';
 import { mentions } from '../sectors';
 import { serializeTask } from '../taskData';
+import type { SessionUser } from '../auth';
 import { HttpError, notFound, todayLocal } from '../util';
+import { latestRecordings } from './gravacoes';
 import { sectorAgenda } from './pautas';
 
 // Montado em /api/admin, atrás do adminApiGate.
@@ -27,7 +29,7 @@ function nowLocalHM() {
 }
 
 type AgendaRow = typeof agenda.$inferSelect;
-const serializeMeeting = (m: AgendaRow) => ({
+export const serializeMeeting = (m: AgendaRow) => ({
   id: m.id,
   date: m.date,
   time: m.time,
@@ -95,14 +97,17 @@ meuDiaRouter.get('/meu-dia', async (req, res) => {
       .orderBy(asc(personalItems.done), asc(personalItems.createdAt)),
   ]);
 
-  const meetings = await Promise.all(dayRows.sort(byTime).map(async (m) => ({ ...serializeMeeting(m), pauta: m.status === 'cancelada' ? null : await meetingAgenda(m) })));
+  const recs = await latestRecordings([...dayRows.map((m) => m.id), ...openPast.map((m) => m.id)]);
+  const meetings = await Promise.all(
+    dayRows.sort(byTime).map(async (m) => ({ ...serializeMeeting(m), recording: recs.get(m.id) ?? null, pauta: m.status === 'cancelada' ? null : await meetingAgenda(m) })),
+  );
 
   // Reuniões que já passaram e não têm registro (fechar o dia)
   const now = nowLocalHM();
   const unrecorded = openPast
     .filter((m) => m.date < today || (m.date === today && m.time && m.time <= now))
     .sort((a, b) => b.date.localeCompare(a.date) || byTime(a, b))
-    .map(serializeMeeting);
+    .map((m) => ({ ...serializeMeeting(m), recording: recs.get(m.id) ?? null }));
 
   // Decisões do dia: as ações mais urgentes que NÃO estão na pauta de alguma reunião de hoje (essas já serão tratadas).
   const inMeetings = new Set(meetings.flatMap((m) => m.pauta?.items.map((i) => i.task.id) ?? []));
@@ -198,7 +203,7 @@ meuDiaRouter.post('/agenda', async (req, res) => {
   res.status(201).json(rows.map(serializeMeeting));
 });
 
-function detectSectorOf(withWhom: string) {
+export function detectSectorOf(withWhom: string) {
   return parseAgenda(withWhom, todayLocal())[0]?.sector ?? '';
 }
 
@@ -244,9 +249,13 @@ meuDiaRouter.post('/agenda/:id/registrar', async (req, res) => {
     .parse(req.body);
   const [m] = await db.select().from(agenda).where(eq(agenda.id, req.params.id));
   if (!m) throw notFound('Reunião');
-  const today = todayLocal();
-  const user = req.user!;
+  const r = await registerMeeting(m, data, req.user!);
+  res.json({ ...r, meeting: serializeMeeting(r.meeting) });
+});
 
+/** Registra o resultado: conclui as etapas tratadas, guarda a ata como comentário nas ações e fecha a reunião. */
+export async function registerMeeting(m: AgendaRow, data: { result: string; subtaskIds: string[]; taskIds: string[]; comment: boolean }, user: SessionUser) {
+  const today = todayLocal();
   const subs = data.subtaskIds.length ? await db.select().from(subtasks).where(inArray(subtasks.id, data.subtaskIds)) : [];
   let completed = 0;
   for (const s of subs) {
@@ -274,8 +283,13 @@ meuDiaRouter.post('/agenda/:id/registrar', async (req, res) => {
     .set({ status: 'realizada', result: data.result, closedAt: new Date(), updatedAt: new Date() })
     .where(eq(agenda.id, m.id))
     .returning();
-  res.json({ meeting: serializeMeeting(row), completed, commented });
-});
+  return { meeting: row, completed, commented };
+}
+
+/** Itens da pauta de uma reunião (usado pela IA da gravação). */
+export async function meetingAgendaItems(m: AgendaRow) {
+  return (await meetingAgenda(m)).items;
+}
 
 // ─────────────────────────── Lista pessoal (privada) ───────────────────────────
 // Cada um só enxerga e mexe na própria lista; o item de outra pessoa responde como inexistente.

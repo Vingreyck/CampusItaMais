@@ -35,6 +35,7 @@ Só a planta 3D e o filtro, como pedido:
   - **Agenda** cadastrada em segundos por texto ou voz: “14h DIACI”, “amanhã 9h Prof. João sobre o refeitório”, várias de uma vez (“amanhã 9h DIACI, 14h CTI e 16h Reitoria”). Reunião com um setor já nasce com a **pauta** (ações com subtarefa citando o setor).
   - **Registrar resultado**: ditar ou escrever a ata; conclui as subtarefas tratadas (ex.: “Reunião com a DIACI”) e guarda a ata como comentário nas ações. Pauta do setor, relatório mensal e histórico se atualizam sozinhos.
   - **Para decidir hoje**: até 5 ações urgentes que não estão em nenhuma reunião do dia, com motivo e próximo passo; a primeira é a “Prioridade do dia”.
+  - **Gravar a reunião inteira**: o celular grava em trechos de 5 min, enviados e transcritos (Whisper/Groq) durante a reunião; o áudio é apagado assim que vira texto. Ao encerrar, a IA descarta a conversa sem importância e propõe ata (resumo, decisões, encaminhamentos), etapas a concluir, etapas novas, próximas reuniões na agenda e lembretes pessoais; nada muda antes de o diretor confirmar. Reunião longa é resumida por partes (limite gratuito por minuto da Groq); gravação interrompida pode ser retomada ou resumida; também aceita arquivo de áudio (até 24 MB cada). Conta 1 uso diário da IA por reunião.
   - **A equipe mexeu** (últimas 24 h), **Pessoal** (lembretes privados: ninguém mais vê, nem a chave mestra) e **Fechar o dia** (reuniões sem registro + o que tem amanhã).
 - **Mapeamento de impedimentos** (menu “Impedimentos”): registra os obstáculos que dificultam ou impedem a execução das ações do Plano de Gestão. Cada impedimento tem: **ação vinculada** (escolhida entre as ações já cadastradas, para não duplicar informação; ou o eixo em texto livre), descrição do problema, **categoria** (financeiro, estrutural, administrativo, operacional, outros), **impacto** (baixo, médio, alto), responsável, **providência necessária**, **prazo** e **situação** (em análise, em resolução, resolvido).
   - Painel de indicadores (total, por situação, impacto alto em aberto e prazo vencido; clicar filtra a lista), busca por nome ou descrição, filtros por impacto e categoria, edição e troca rápida de situação.
@@ -91,8 +92,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ## Testes
 
 ```bash
-npm test            # API: 101 cenários (porteiro do painel, quadro, subtarefas, documentos, e-mail, mapa, relatório, pautas e relatório mensal, acessos, importação do Jira, IA com a Groq simulada)
-npm run test:e2e    # navegador: 46 cenários no build de produção (a Groq é simulada por e2e/fake-groq.mjs) (site público e painel, como uma pessoa usaria)
+npm test            # API: 108 cenários (porteiro do painel, quadro, subtarefas, documentos, e-mail, mapa, relatório, pautas e relatório mensal, acessos, importação do Jira, IA com a Groq simulada)
+npm run test:e2e    # navegador: 49 cenários no build de produção (a Groq é simulada por e2e/fake-groq.mjs) (site público e painel, como uma pessoa usaria)
 ```
 
 No GitHub, os dois rodam sozinhos a cada push (`.github/workflows/ci.yml`).

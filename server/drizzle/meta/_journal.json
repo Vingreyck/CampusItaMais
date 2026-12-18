@@ -50,6 +50,13 @@
       "when": 1797594927057,
       "tag": "0006_meu_dia",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797598931244,
+      "tag": "0007_gravacoes",
+      "breakpoints": true
     }
   ]
 }

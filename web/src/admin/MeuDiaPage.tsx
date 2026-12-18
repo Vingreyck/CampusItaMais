@@ -33,6 +33,7 @@ import type {
 } from "./types";
 import { Button, inputCls, Menu, Spinner } from "./ui";
 import { useDictation } from "./useDictation";
+import { RecordDialog } from "./RecordDialog";
 
 // ───────────────────────────── utilidades ─────────────────────────────
 
@@ -80,6 +81,12 @@ export function MeuDiaPage() {
     refetchInterval: 60_000,
   });
   const [registering, setRegistering] = useState<AgendaMeeting | null>(null);
+  const [recordingFor, setRecordingFor] = useState<{
+    meeting: AgendaMeeting | null;
+    id?: string | null;
+  } | null>(null);
+  const openRecording = (m: AgendaMeeting | null) =>
+    setRecordingFor({ meeting: m, id: m?.recording?.id ?? null });
 
   if (isLoading || !data) {
     return (
@@ -119,6 +126,15 @@ export function MeuDiaPage() {
               {summaryLine(data, active.length)}
             </p>
           </div>
+          {isToday && (
+            <button
+              type="button"
+              onClick={() => openRecording(null)}
+              className="flex h-10 items-center gap-2 rounded-xl bg-rose-600 px-4 text-sm font-bold text-white shadow-sm shadow-rose-600/20 transition hover:bg-rose-500"
+            >
+              <span className="size-2.5 rounded-full bg-white" /> Gravar reunião
+            </button>
+          )}
           <div className="flex items-center gap-1 rounded-xl bg-white p-1 shadow-sm ring-1 ring-slate-200">
             <button
               type="button"
@@ -180,13 +196,28 @@ export function MeuDiaPage() {
                             : "00:00"
                       }
                       onRegister={() => setRegistering(m)}
+                      onRecord={() =>
+                        setRecordingFor({
+                          meeting: m,
+                          id: m.recording?.id ?? null,
+                        })
+                      }
                     />
                   ))}
                 </ol>
               )}
             </section>
 
-            {isToday && <CloseDay data={data} onRegister={setRegistering} />}
+            {isToday && (
+              <CloseDay
+                data={data}
+                onRegister={(m) =>
+                  m.recording && m.recording.status !== "aplicado"
+                    ? openRecording(m)
+                    : setRegistering(m)
+                }
+              />
+            )}
           </div>
 
           <div className="space-y-6">
@@ -196,6 +227,13 @@ export function MeuDiaPage() {
           </div>
         </div>
 
+        {recordingFor && (
+          <RecordDialog
+            meeting={recordingFor.meeting}
+            recordingId={recordingFor.id}
+            onClose={() => setRecordingFor(null)}
+          />
+        )}
         {registering && (
           <RegisterDialog
             meeting={registering}
@@ -390,10 +428,12 @@ function MeetingCard({
   m,
   now,
   onRegister,
+  onRecord,
 }: {
   m: MeuDia["meetings"][number];
   now: string;
   onRegister: () => void;
+  onRecord: () => void;
 }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -411,6 +451,13 @@ function MeetingCard({
   });
 
   const past = m.status === "agendada" && !!m.time && m.time <= now;
+  const recStatus = m.recording?.status;
+  const recLabel: Record<string, string> = {
+    gravando: "Gravação interrompida · retomar",
+    processando: "Resumindo a gravação…",
+    pronto: "Revisar resumo da IA",
+    erro: "Resumo falhou · ver",
+  };
   const items = m.pauta?.items ?? [];
   const shown = open ? items : items.slice(0, 3);
 
@@ -512,9 +559,35 @@ function MeetingCard({
 
         {m.status === "agendada" && (
           <div className="mt-3 flex flex-wrap gap-2">
+            {recStatus && recStatus !== "aplicado" ? (
+              <Button
+                size="sm"
+                variant={recStatus === "pronto" ? "primary" : "secondary"}
+                onClick={onRecord}
+                className={clsx(
+                  recStatus === "pronto" && "bg-violet-600 hover:bg-violet-500",
+                )}
+              >
+                {recStatus === "processando" ? (
+                  <Spinner className="size-3.5" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}{" "}
+                {recLabel[recStatus]}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={onRecord}
+                className="text-rose-700"
+              >
+                <span className="size-2 rounded-full bg-rose-600" /> Gravar
+              </Button>
+            )}
             <Button
               size="sm"
-              variant={past ? "primary" : "secondary"}
+              variant={past && !recStatus ? "primary" : "secondary"}
               onClick={onRegister}
             >
               <ClipboardCheck className="size-3.5" /> Registrar resultado
@@ -860,9 +933,16 @@ function CloseDay({
                 <button
                   type="button"
                   onClick={() => onRegister(m)}
-                  className="rounded-lg bg-sky-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-sky-400"
+                  className={clsx(
+                    "rounded-lg px-2.5 py-1 text-xs font-bold text-white",
+                    m.recording?.status === "pronto"
+                      ? "bg-violet-500 hover:bg-violet-400"
+                      : "bg-sky-500 hover:bg-sky-400",
+                  )}
                 >
-                  Registrar
+                  {m.recording?.status === "pronto"
+                    ? "Revisar resumo"
+                    : "Registrar"}
                 </button>
               </li>
             ))}

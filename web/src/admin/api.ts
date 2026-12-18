@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { request } from '@shared/http';
+import { ApiError, request } from '@shared/http';
 import type { Status } from '@shared/types';
-import type { AgendaMeeting, MeetingPauta, MeuDia, ParsedMeeting, PersonalItem, Role, AccessKey, Agenda, Analysis, Followup, FollowupConfig, MonthTexts, Monthly, SectorStat, CommentItem, DocumentItem, Impediment, ImpedimentDetail, Me, NotificationItem, Priority, Report, Subtask, TaskDetail, TaskSummary } from './types';
+import type { Recording, RecordingProposal, AgendaMeeting, MeetingPauta, MeuDia, ParsedMeeting, PersonalItem, Role, AccessKey, Agenda, Analysis, Followup, FollowupConfig, MonthTexts, Monthly, SectorStat, CommentItem, DocumentItem, Impediment, ImpedimentDetail, Me, NotificationItem, Priority, Report, Subtask, TaskDetail, TaskSummary } from './types';
 
 // Cabeçalho exigido pelo servidor em toda alteração (proteção contra CSRF).
 const ADMIN_HEADERS = { 'X-CIM-Admin': '1' };
@@ -160,6 +160,29 @@ export const api = {
     form.append('visible', String(visible));
     return call<JiraImport>('POST', '/import/jira', form);
   },
+
+  startRecording: (meetingId?: string) => call<Recording>('POST', '/gravacoes', meetingId ? { meetingId } : {}),
+  recording: (id: string) => call<Recording>('GET', `/gravacoes/${id}`),
+  /** Envia um trecho de áudio cru; o mesmo número reenviado não duplica. */
+  uploadPart: async (id: string, seq: number, audio: Blob, durationS: number) => {
+    const res = await fetch(`/api/admin/gravacoes/${id}/partes/${seq}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { ...ADMIN_HEADERS, 'Content-Type': audio.type || 'audio/webm', 'X-Duracao': String(Math.round(durationS)) },
+      body: audio,
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError(res.status, data?.error ?? `Erro ${res.status}`);
+    }
+  },
+  finishRecording: (id: string, durationS?: number) => call<Recording>('POST', `/gravacoes/${id}/encerrar`, durationS ? { durationS } : {}),
+  deleteRecording: (id: string) => call<void>('DELETE', `/gravacoes/${id}`),
+  transcriptUrl: (id: string) => `/api/admin/gravacoes/${id}/transcricao`,
+  applyRecording: (
+    id: string,
+    data: { ata: string; withWhom?: string; complete: string[]; newSteps: RecordingProposal['newSteps']; meetings: RecordingProposal['meetings']; personal: string[]; taskIds: string[] },
+  ) => call<{ completed: number; added: number; commented: number; scheduled: number; personal: number }>('POST', `/gravacoes/${id}/aplicar`, data),
 
   aiStatus: () => call<AiStatus>('GET', '/ai/status'),
   aiTranscribe: (audio: Blob) => {

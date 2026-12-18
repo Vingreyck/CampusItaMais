@@ -1,13 +1,16 @@
 import {
   boolean,
+  customType,
   date,
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgTable,
   serial,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -262,4 +265,58 @@ export const personalItems = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('personal_items_owner_idx').on(t.ownerId)],
+);
+
+/** Bytes crus (áudio). Só fica guardado até o trecho ser transcrito. */
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => 'bytea',
+  fromDriver: (v) => (Buffer.isBuffer(v) ? v : Buffer.from(v)),
+});
+
+/**
+ * Gravação de reunião (fase 2 do Meu dia). O celular envia trechos de alguns minutos durante a reunião;
+ * cada trecho é transcrito e o áudio apagado. No fim, a IA separa o que importa e propõe as mudanças.
+ * status: gravando | processando | pronto | aplicado | erro
+ */
+export const recordings = pgTable(
+  'recordings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    meetingId: uuid('meeting_id')
+      .notNull()
+      .references(() => agenda.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('gravando'),
+    step: text('step').notNull().default(''),
+    error: text('error').notNull().default(''),
+    adhoc: boolean('adhoc').notNull().default(false),
+    durationS: integer('duration_s').notNull().default(0),
+    transcript: text('transcript').notNull().default(''),
+    proposal: jsonb('proposal'),
+    createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('recordings_meeting_idx').on(t.meetingId)],
+);
+
+/** Trechos de uma gravação. status: pendente | ok | erro */
+export const recordingParts = pgTable(
+  'recording_parts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    recordingId: uuid('recording_id')
+      .notNull()
+      .references(() => recordings.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    durationS: integer('duration_s').notNull().default(0),
+    mime: text('mime').notNull().default(''),
+    audio: bytea('audio'),
+    text: text('text'),
+    status: text('status').notNull().default('pendente'),
+    error: text('error').notNull().default(''),
+    attempts: integer('attempts').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('recording_parts_seq_idx').on(t.recordingId, t.seq)],
 );

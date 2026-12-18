@@ -1648,6 +1648,284 @@ describe('Meu dia: agenda, decisões do dia, registro de reunião e lista pessoa
 const builtSite = fs.existsSync(env.siteDist);
 const builtAdmin = fs.existsSync(env.adminDist);
 
+describe('Gravação de reunião: trechos → transcrição → ata e mudanças propostas (Groq simulada)', () => {
+  const realFetch = globalThis.fetch;
+  const GROQ = 'https://api.groq.test/openai/v1';
+  const sttCalls: Record<string, string>[] = [];
+  const chatCalls: { system: string; user: string }[] = [];
+  let stt: (n: number) => Response = () => Response.json({ segments: [] });
+  let chat: (system: string, user: string) => Response = () => Response.json({ choices: [{ message: { content: '{}' } }] });
+  const reply = (obj: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(obj) } }] });
+  const seg = (text: string, no_speech_prob = 0.05) => ({ text, no_speech_prob, compression_ratio: 1.3 });
+  let mod: typeof import('../src/meetingAi');
+  let schema: typeof import('../src/db/schema');
+  let dbx: typeof import('../src/db').db;
+  let taskId = '';
+  let taskCode = 0;
+  let meetingId = '';
+  const today = todayLocal();
+
+  async function putAudio(id: string, seq: number, bytes = 2000, who = admin) {
+    const headers: Record<string, string> = { 'Content-Type': 'audio/webm;codecs=opus', 'X-Duracao': '300', 'X-CIM-Admin': '1' };
+    if (who.cookies.size) headers.Cookie = [...who.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    const res = await realFetch(`${base}/api/admin/gravacoes/${id}/partes/${seq}`, { method: 'PUT', headers, body: Buffer.alloc(bytes, seq + 1) });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  }
+  const waitDone = async (id: string) => {
+    await mod.settled(id);
+    return (await admin.get(`/api/admin/gravacoes/${id}`)).json;
+  };
+
+  before(async () => {
+    mod = await import('../src/meetingAi');
+    schema = await import('../src/db/schema');
+    dbx = (await import('../src/db')).db;
+    mod.timing.waitScale = 0.001;
+    env.ai.groqKey = 'gsk_teste';
+    env.ai.baseUrl = GROQ;
+    env.ai.model = 'openai/gpt-oss-120b';
+    env.ai.dailyLimit = 100;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith(GROQ)) return realFetch(input, init);
+      const p = url.slice(GROQ.length);
+      if (p === '/audio/transcriptions') {
+        const form = init!.body as FormData;
+        sttCalls.push(Object.fromEntries([...form.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `(arquivo ${(v as File).name} ${(v as File).size})`])));
+        return stt(sttCalls.length);
+      }
+      if (p === '/chat/completions') {
+        const body = JSON.parse(String(init!.body));
+        chatCalls.push({ system: body.messages[0].content, user: body.messages[1].content });
+        return chat(body.messages[0].content, body.messages[1].content);
+      }
+      return new Response('?', { status: 404 });
+    }) as typeof fetch;
+    resetModelCache();
+
+    const t = (await admin.post('/api/admin/tasks', { title: 'Laboratório de Química (gravação)', status: 'a_fazer', priority: 'alta' })).json;
+    taskId = t.id;
+    taskCode = t.code;
+    await admin.post(`/api/admin/tasks/${taskId}/subtasks`, { title: 'Reunião com a DIPEXI sobre o laboratório' });
+    meetingId = (await admin.post('/api/admin/agenda', { text: 'hoje 10h DIPEXI' })).json[0].id;
+  });
+  after(() => {
+    globalThis.fetch = realFetch;
+    env.ai.groqKey = '';
+    env.ai.baseUrl = 'https://api.groq.com/openai/v1';
+    env.ai.model = '';
+    mod.timing.waitScale = 1;
+    resetModelCache();
+  });
+
+  test('funções puras: limpeza do Whisper e corte do texto longo', () => {
+    assert.equal(
+      mod.cleanSegments([seg('Bom dia.'), seg('Legendas pela comunidade Amara.org'), seg('silêncio', 0.95), { text: 'repete repete', compression_ratio: 3.1 }, seg('Obrigado por assistir!'), seg('Fica decidido.')]),
+      'Bom dia. Fica decidido.',
+    );
+    const long = Array.from({ length: 400 }, (_, i) => `Frase número ${i} da reunião.`).join(' ');
+    const chunks = mod.chunkText(long, 3000);
+    assert.ok(chunks.length >= 4 && chunks.every((c) => c.length <= 3000));
+    assert.ok(chunks.every((c) => c.endsWith('.')), 'corta no fim de frase');
+    assert.equal(chunks.join(' '), long);
+    assert.match(mod.buildAta({ summary: 'Resumo.', decisions: ['A'], actions: [{ what: 'Fazer X', who: 'DIACI', due: '2027-01-10' }] }), /Resumo\.\n\nDecisões:\n• A\n\nEncaminhamentos:\n• Fazer X — DIACI — até 10\/01/);
+  });
+
+  test('só quem tem o link-chave chega; sem trecho não dá para encerrar', async () => {
+    assert.equal((await anon.post('/api/admin/gravacoes', { meetingId })).status, 404);
+    const r = await admin.post('/api/admin/gravacoes', { meetingId });
+    assert.equal(r.status, 201);
+    assert.equal((await putAudio(r.json.id, 0, 2000, anon)).status, 404);
+    assert.equal((await admin.post(`/api/admin/gravacoes/${r.json.id}/encerrar`, {})).status, 400);
+    assert.equal((await admin.del(`/api/admin/gravacoes/${r.json.id}`)).status, 204);
+    assert.equal((await admin.get(`/api/admin/gravacoes/${r.json.id}`)).status, 404);
+  });
+
+  let recId = '';
+  test('cada trecho é transcrito durante a reunião, com vocabulário, e o áudio é apagado', async () => {
+    stt = (n) =>
+      Response.json(
+        n === 1
+          ? { segments: [seg('Bom dia a todos, tudo bem?'), seg('Ficou decidido que a DIPEXI entrega o projeto do laboratório até 15 de janeiro.'), seg('Legendas pela comunidade Amara.org')] }
+          : { segments: [seg('Voltamos a nos reunir semana que vem às dez.'), seg('...', 0.97)] },
+      );
+    recId = (await admin.post('/api/admin/gravacoes', { meetingId })).json.id;
+    assert.equal((await putAudio(recId, 0)).status, 201);
+    await mod.settled(recId);
+    assert.equal((await putAudio(recId, 1)).status, 201);
+    await mod.settled(recId);
+    assert.equal((await putAudio(recId, 1)).status, 200, 'reenvio do mesmo trecho não duplica');
+    await mod.settled(recId);
+
+    assert.equal(sttCalls.length, 2);
+    assert.equal(sttCalls[0].response_format, 'verbose_json');
+    assert.equal(sttCalls[0].language, 'pt');
+    assert.match(sttCalls[0].prompt, /DIPEXI/);
+    assert.match(sttCalls[0].prompt, /Laboratório de Química/);
+    assert.match(sttCalls[0].file, /trecho-0\.webm/);
+    assert.match(sttCalls[1].prompt, /entrega o projeto do laboratório/, 'o fim do trecho anterior ajuda o próximo');
+
+    const parts = await dbx.select().from(schema.recordingParts).where((await import('drizzle-orm')).eq(schema.recordingParts.recordingId, recId));
+    assert.equal(parts.length, 2);
+    assert.ok(parts.every((p) => p.status === 'ok' && p.audio === null), 'áudio apagado depois de virar texto');
+    assert.doesNotMatch(parts[0].text!, /Amara/);
+    const st = (await admin.get(`/api/admin/gravacoes/${recId}`)).json;
+    assert.equal(st.status, 'gravando');
+    assert.deepEqual(st.parts, { total: 2, done: 2, seqs: [0, 1] });
+    assert.equal(st.durationS, 600);
+    const md = (await admin.get('/api/admin/meu-dia')).json;
+    assert.deepEqual(md.meetings.find((m: any) => m.id === meetingId).recording, { id: recId, status: 'gravando' });
+  });
+
+  test('ao encerrar, a IA escreve a ata e propõe as mudanças (só o que existe e faz sentido)', async () => {
+    const used = (await admin.get('/api/admin/ai/status')).json.usedToday;
+    chat = (system) => {
+      assert.match(system, /ATA_DA_REUNIAO/);
+      return reply({
+        com_quem: null,
+        resumo: 'A DIPEXI entrega o projeto do laboratório até 15/01.',
+        decisoes: ['DIPEXI entrega o projeto do laboratório'],
+        encaminhamentos: [{ o_que: 'Entregar o projeto executivo', quem: 'DIPEXI', prazo: '2027-01-15' }, { quem: 'sem o quê' }],
+        concluir: ['S1', 'S99'],
+        novas_etapas: [{ codigo: taskCode, titulo: 'Entregar o projeto executivo', quem: 'DIPEXI', prazo: '2027-01-15' }, { codigo: 999999, titulo: 'Ação inexistente' }],
+        agenda: [
+          { data: addDays(today, 7), hora: '10:00', com_quem: 'DIPEXI', assunto: 'retorno do projeto' },
+          { data: '2000-01-01', hora: '', com_quem: 'Passado', assunto: '' },
+        ],
+        pessoal: ['Ligar para a PROAD sobre o orçamento'],
+        acoes_citadas: [taskCode, 999999],
+      });
+    };
+    const r = await admin.post(`/api/admin/gravacoes/${recId}/encerrar`, { durationS: 610 });
+    assert.equal(r.json.status, 'processando');
+    const st = await waitDone(recId);
+    assert.equal(st.status, 'pronto', st.error);
+    assert.equal((await admin.get('/api/admin/ai/status')).json.usedToday, used + 1, 'a reunião inteira conta 1 uso');
+    assert.equal(chatCalls.length, 1, 'transcrição curta vai direto para a ata');
+    assert.match(chatCalls[0].user, /S1: Reunião com a DIPEXI sobre o laboratório/);
+    assert.match(chatCalls[0].user, /TRANSCRIÇÃO:\n.*Ficou decidido/s);
+    assert.match(chatCalls[0].user, new RegExp(`ITA-${taskCode} Laboratório de Química`));
+
+    const p = st.proposal;
+    assert.equal(p.complete.length, 1);
+    assert.equal(p.complete[0].title, 'Reunião com a DIPEXI sobre o laboratório');
+    assert.deepEqual(
+      p.newSteps.map((s: any) => [s.taskCode, s.title, s.responsibleName, s.dueDate]),
+      [[taskCode, 'Entregar o projeto executivo', 'DIPEXI', '2027-01-15']],
+    );
+    assert.deepEqual(p.meetings, [{ date: addDays(today, 7), time: '10:00', withWhom: 'DIPEXI', notes: 'retorno do projeto' }]);
+    assert.deepEqual(p.personal, ['Ligar para a PROAD sobre o orçamento']);
+    assert.deepEqual(p.tasks.map((t: any) => t.code), [taskCode]);
+    assert.equal(p.actions.length, 1);
+    assert.match(p.ata, /^A DIPEXI entrega.*\n\nDecisões:\n• DIPEXI.*\n\nEncaminhamentos:\n• Entregar o projeto executivo — DIPEXI — até 15\/01$/s);
+
+    const txt = await admin.get(`/api/admin/gravacoes/${recId}/transcricao`);
+    assert.match(txt.headers.get('content-disposition')!, /attachment; filename="transcricao-/);
+    assert.match(txt.text, /Ficou decidido que a DIPEXI/);
+    assert.doesNotMatch(txt.text, /Amara/);
+  });
+
+  test('confirmar aplica tudo de uma vez: etapa concluída, etapa nova, ata nas ações, agenda e lembrete', async () => {
+    const p = (await admin.get(`/api/admin/gravacoes/${recId}`)).json.proposal;
+    const r = await admin.post(`/api/admin/gravacoes/${recId}/aplicar`, {
+      ata: p.ata,
+      complete: p.complete.map((c: any) => c.subtaskId),
+      newSteps: p.newSteps,
+      meetings: p.meetings,
+      personal: p.personal,
+      taskIds: p.tasks.map((t: any) => t.id),
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([r.json.completed, r.json.added, r.json.commented, r.json.scheduled, r.json.personal], [1, 1, 1, 1, 1]);
+    assert.equal(r.json.meeting.status, 'realizada');
+    assert.equal((await admin.post(`/api/admin/gravacoes/${recId}/aplicar`, { ata: 'x' })).status, 409, 'não aplica duas vezes');
+
+    const t = (await admin.get(`/api/admin/tasks/${taskId}`)).json;
+    const subs = t.subtasks.map((s: any) => [s.title, s.done, s.responsibleName]);
+    assert.deepEqual(subs, [
+      ['Reunião com a DIPEXI sobre o laboratório', true, ''],
+      ['Entregar o projeto executivo', false, 'DIPEXI'],
+    ]);
+    assert.ok(t.comments.some((c: any) => /Reunião com DIPEXI em .*\n\nA DIPEXI entrega/.test(c.body)));
+    const md = (await admin.get('/api/admin/meu-dia')).json;
+    assert.ok(md.personal.some((x: any) => x.text === 'Ligar para a PROAD sobre o orçamento'));
+    assert.equal(md.meetings.find((m: any) => m.id === meetingId).recording.status, 'aplicado');
+    const next = (await admin.get(`/api/admin/meu-dia?data=${addDays(today, 7)}`)).json;
+    assert.ok(next.meetings.some((m: any) => m.withWhom === 'DIPEXI' && m.time === '10:00' && m.sector === 'DIPEXI'));
+    assert.equal((await putAudio(recId, 5)).status, 409, 'gravação encerrada não recebe mais trechos');
+  });
+
+  test('reunião longa: resume por partes, espera o limite da Groq e descobre com quem foi', async () => {
+    chatCalls.length = 0;
+    const long = (k: number) => Array.from({ length: 140 }, (_, i) => `Trecho ${k}, frase ${i}: falamos da obra do bloco de salas.`).join(' ');
+    stt = (n) => Response.json({ segments: [seg(long(n))] });
+    let limited = false;
+    chat = (system) => {
+      if (system.includes('PONTOS_DA_PARTE')) {
+        if (!limited) {
+          limited = true;
+          return new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429, headers: { 'retry-after': '30' } });
+        }
+        return reply({ pontos: ['A Reitoria libera a verba da obra em março.'] });
+      }
+      return reply({ com_quem: 'Reitoria', resumo: 'Verba da obra liberada em março.', decisoes: [], encaminhamentos: [], concluir: [], novas_etapas: [], agenda: [], pessoal: [], acoes_citadas: [] });
+    };
+    const r = await admin.post('/api/admin/gravacoes', {});
+    assert.equal(r.json.adhoc, true);
+    for (const seq of [0, 1, 2]) assert.equal((await putAudio(r.json.id, seq)).status, 201);
+    await admin.post(`/api/admin/gravacoes/${r.json.id}/encerrar`, {});
+    const st = await waitDone(r.json.id);
+    assert.equal(st.status, 'pronto', st.error);
+    const points = chatCalls.filter((c) => c.system.includes('PONTOS_DA_PARTE'));
+    assert.ok(points.length >= 3, `partes resumidas: ${points.length}`);
+    assert.ok(points.every((c) => c.user.length < 9500), 'cada parte cabe no limite por minuto');
+    const ata = chatCalls.find((c) => c.system.includes('ATA_DA_REUNIAO'))!;
+    assert.match(ata.user, /PONTOS JÁ EXTRAÍDOS DA TRANSCRIÇÃO:\n- A Reitoria libera/);
+    assert.equal(st.proposal.withWhom, 'Reitoria');
+
+    const md = (await admin.get('/api/admin/meu-dia')).json;
+    assert.ok(md.meetings.some((m: any) => m.id === st.meetingId && m.withWhom === 'Reunião gravada'));
+    const ap = await admin.post(`/api/admin/gravacoes/${r.json.id}/aplicar`, { ata: st.proposal.ata, withWhom: 'Reitoria' });
+    assert.equal(ap.status, 200);
+    assert.equal(ap.json.meeting.withWhom, 'Reitoria');
+    assert.equal(ap.json.meeting.sector, 'REITORIA');
+    assert.equal(ap.json.meeting.result, 'Verba da obra liberada em março.');
+  });
+
+  test('falha da transcrição: avisa, guarda o áudio e permite tentar de novo; silêncio vira aviso claro', async () => {
+    let down = true;
+    stt = () => (down ? new Response('{"error":{"message":"boom"}}', { status: 500 }) : Response.json({ segments: [seg('Decidimos pintar o auditório no recesso.')] }));
+    chat = () => reply({ resumo: 'Pintura do auditório no recesso.', decisoes: [], encaminhamentos: [], concluir: [], novas_etapas: [], agenda: [], pessoal: [], acoes_citadas: [] });
+    const r = await admin.post('/api/admin/gravacoes', {});
+    await putAudio(r.json.id, 0);
+    await admin.post(`/api/admin/gravacoes/${r.json.id}/encerrar`, {});
+    let st = await waitDone(r.json.id);
+    assert.equal(st.status, 'erro');
+    assert.match(st.error, /1 trecho\(s\) não foram transcritos.*Tentar de novo/);
+    const [part] = await dbx.select().from(schema.recordingParts).where((await import('drizzle-orm')).eq(schema.recordingParts.recordingId, r.json.id));
+    assert.ok(part.audio && part.audio.length === 2000, 'o áudio fica guardado até conseguir transcrever');
+    down = false;
+    await admin.post(`/api/admin/gravacoes/${r.json.id}/encerrar`, {});
+    st = await waitDone(r.json.id);
+    assert.equal(st.status, 'pronto', st.error);
+    assert.equal(st.proposal.summary, 'Pintura do auditório no recesso.');
+
+    // Descartar uma gravação "agora" apaga também a reunião criada para ela
+    assert.equal((await admin.del(`/api/admin/gravacoes/${r.json.id}`)).status, 204);
+    const md = (await admin.get('/api/admin/meu-dia')).json;
+    assert.ok(!md.meetings.some((m: any) => m.id === st.meetingId));
+
+    stt = () => Response.json({ segments: [seg('Legendas pela comunidade Amara.org'), seg('...', 0.99)] });
+    const s2 = await admin.post('/api/admin/gravacoes', {});
+    await putAudio(s2.json.id, 0);
+    await admin.post(`/api/admin/gravacoes/${s2.json.id}/encerrar`, {});
+    st = await waitDone(s2.json.id);
+    assert.equal(st.status, 'erro');
+    assert.match(st.error, /Não deu para ouvir nada/);
+    await admin.del(`/api/admin/gravacoes/${s2.json.id}`);
+  });
+});
+
 describe('site e painel servidos pelo backend (requer npm run build)', { skip: !(builtSite && builtAdmin) && 'build não encontrado' }, () => {
   test('sem sessão, /admin e os arquivos do painel são idênticos a uma URL qualquer', async () => {
     const reference = (await anon.get('/uma-pagina-que-nao-existe')).text;
