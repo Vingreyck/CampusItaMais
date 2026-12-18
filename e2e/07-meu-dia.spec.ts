@@ -50,6 +50,14 @@ test('o diretor abre o app e cai no Meu dia, cadastra reuniões falando como fal
   await expect(page.getByRole('region', { name: 'Para decidir hoje' })).toContainText('Prioridade do dia');
   await expect(page.getByRole('region', { name: 'Para decidir hoje' })).toContainText('Decisão urgente E2E');
   if (SHOTS) await page.screenshot({ path: SHOTS + '/meu-dia.png', fullPage: true });
+
+  // A página rola (o painel não rola a janela: cada tela tem a própria área de rolagem)
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const scroller = page.getByTestId('meu-dia-scroll');
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, 2000);
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(page.getByRole('region', { name: 'O que a equipe mexeu' })).toBeInViewport();
 });
 
 test('registrar a reunião conclui a etapa e guarda a ata na ação', async ({ page }) => {
