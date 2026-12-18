@@ -31,7 +31,8 @@ export default defineConfig(({ command, mode }) => {
   const isAdmin = mode === 'admin';
   return {
     ...shared,
-    publicDir: isAdmin ? false : 'public',
+    // Painel: manifesto e ícones do app instalável ficam em admin/public (viram dist/admin/admin/*, entregues só com sessão).
+    publicDir: isAdmin ? 'admin/public' : 'public',
     build: {
       outDir: path.join(root, isAdmin ? 'dist/admin' : 'dist/site'),
       emptyOutDir: true,

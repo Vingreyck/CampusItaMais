@@ -1,7 +1,8 @@
 import { NavLink, Outlet } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ExternalLink, FileBarChart, KeyRound, Presentation, LogOut, Map, OctagonAlert, SquareKanban } from 'lucide-react';
+import { Download, ExternalLink, FileBarChart, KeyRound, Presentation, LogOut, Map, OctagonAlert, SquareKanban } from 'lucide-react';
+import { useInstall } from './useInstall';
 import { api } from './api';
 import { Avatar, Spinner } from './ui';
 
@@ -16,6 +17,7 @@ const NAV = [
 
 export function Layout() {
   const me = useQuery({ queryKey: ['me'], queryFn: api.me });
+  const install = useInstall();
 
   if (!me.data) {
     return (
@@ -64,6 +66,15 @@ export function Layout() {
         </nav>
 
         <div className="mt-auto hidden space-y-1 border-t border-white/5 p-3 md:block">
+          {install && (
+            <button
+              type="button"
+              onClick={() => void install()}
+              className="flex w-full items-center gap-3 rounded-xl bg-sky-500/10 px-3 py-2 text-sm font-semibold text-sky-300 transition hover:bg-sky-500/20"
+            >
+              <Download className="size-4" /> Instalar como app
+            </button>
+          )}
           <a
             href="/"
             target="_blank"

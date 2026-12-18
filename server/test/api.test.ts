@@ -1534,6 +1534,29 @@ describe('site e painel servidos pelo backend (requer npm run build)', { skip: !
     }
   });
 
+  test('app instalável: manifesto e ícones só existem para quem tem sessão', async () => {
+    const reference = (await anon.get('/uma-pagina-que-nao-existe')).text;
+    for (const url of ['/admin/manifest.webmanifest', '/admin/icon-192.png', '/admin/icon-512.png', '/admin/icon-maskable-512.png', '/admin/apple-touch-icon.png']) {
+      const r = await anon.get(url);
+      assert.equal(r.text, reference, `${url} revela o painel`);
+    }
+    const m = await admin.get('/admin/manifest.webmanifest');
+    assert.equal(m.status, 200);
+    assert.equal(m.json.display, 'standalone');
+    assert.equal(m.json.start_url, '/admin/');
+    assert.equal(m.json.scope, '/admin/');
+    assert.ok(m.json.icons.some((i: any) => i.sizes === '512x512' && i.purpose === 'maskable'));
+    for (const i of m.json.icons) {
+      const img = await admin.get(i.src);
+      assert.equal(img.headers.get('content-type'), 'image/png', i.src);
+    }
+    assert.equal(m.headers.get('cache-control'), 'no-store');
+    const html = (await admin.get('/admin/')).text;
+    assert.match(html, /rel="manifest" href="\/admin\/manifest\.webmanifest" crossorigin="use-credentials"/);
+    const site = (await anon.get('/')).text;
+    assert.ok(!site.includes('manifest'), 'o site público não anuncia o app do painel');
+  });
+
   test('com sessão, o painel é entregue e não fica em cache compartilhado', async () => {
     const r = await admin.get('/admin/');
     assert.match(r.text, /Painel · Campus Ita\+/);
