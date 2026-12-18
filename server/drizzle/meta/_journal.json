@@ -43,6 +43,13 @@
       "when": 1794247838722,
       "tag": "0005_impedimentos",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797594927057,
+      "tag": "0006_meu_dia",
+      "breakpoints": true
     }
   ]
 }

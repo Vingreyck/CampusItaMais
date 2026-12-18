@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { request } from '@shared/http';
 import type { Status } from '@shared/types';
-import type { AccessKey, Agenda, Analysis, Followup, FollowupConfig, MonthTexts, Monthly, SectorStat, CommentItem, DocumentItem, Impediment, ImpedimentDetail, Me, NotificationItem, Priority, Report, Subtask, TaskDetail, TaskSummary } from './types';
+import type { AgendaMeeting, MeetingPauta, MeuDia, ParsedMeeting, PersonalItem, Role, AccessKey, Agenda, Analysis, Followup, FollowupConfig, MonthTexts, Monthly, SectorStat, CommentItem, DocumentItem, Impediment, ImpedimentDetail, Me, NotificationItem, Priority, Report, Subtask, TaskDetail, TaskSummary } from './types';
 
 // Cabeçalho exigido pelo servidor em toda alteração (proteção contra CSRF).
 const ADMIN_HEADERS = { 'X-CIM-Admin': '1' };
@@ -132,6 +132,17 @@ export const api = {
   report: (from: string, to: string) => call<Report>('GET', `/reports?from=${from}&to=${to}`),
 
   saveArea: (sector: string, words: string[]) => call<{ words: string[]; custom: boolean }>('PUT', `/pautas/area?setor=${encodeURIComponent(sector)}`, { words }),
+  meuDia: (day?: string) => call<MeuDia>('GET', `/meu-dia${day ? `?data=${day}` : ''}`),
+  parseAgenda: (text: string, base?: string) => call<{ items: ParsedMeeting[] }>('POST', '/agenda/interpretar', { text, base }),
+  addAgenda: (text: string, base?: string) => call<AgendaMeeting[]>('POST', '/agenda', { text, base }),
+  updateAgenda: (id: string, data: Partial<Pick<AgendaMeeting, 'date' | 'time' | 'withWhom' | 'notes' | 'status'>>) => call<AgendaMeeting>('PATCH', `/agenda/${id}`, data),
+  deleteAgenda: (id: string) => call('DELETE', `/agenda/${id}`),
+  meetingPauta: (id: string) => call<{ meeting: AgendaMeeting; pauta: MeetingPauta }>('GET', `/agenda/${id}/pauta`),
+  registerMeeting: (id: string, data: { result: string; subtaskIds: string[]; taskIds: string[]; comment: boolean }) =>
+    call<{ meeting: AgendaMeeting; completed: number; commented: number }>('POST', `/agenda/${id}/registrar`, data),
+  addPersonal: (text: string) => call<PersonalItem[]>('POST', '/pessoal', { text }),
+  updatePersonal: (id: string, data: Partial<Pick<PersonalItem, 'text' | 'done'>>) => call<PersonalItem>('PATCH', `/pessoal/${id}`, data),
+  deletePersonal: (id: string) => call('DELETE', `/pessoal/${id}`),
   followup: (limit: number) => call<Followup>('GET', `/pautas/acompanhamento?limite=${limit}`),
   followupConfig: () => call<FollowupConfig>('GET', '/acompanhamento/config'),
   saveFollowupConfig: (c: FollowupConfig) => call<FollowupConfig>('PUT', '/acompanhamento/config', c),
@@ -185,7 +196,8 @@ export const api = {
   updateImpediment: (id: string, data: ImpedimentPatch) => call<ImpedimentDetail>('PATCH', `/impediments/${id}`, data),
 
   keys: () => call<AccessKey[]>('GET', '/acessos'),
-  createKey: (data: { name: string; email: string; sendEmail: boolean }) => call<KeyResult>('POST', '/acessos', data),
+  setKeyRole: (id: string, role: Role) => call<AccessKey>('PATCH', `/acessos/${id}`, { role }),
+  createKey: (data: { name: string; email: string; sendEmail: boolean; role?: Role }) => call<KeyResult>('POST', '/acessos', data),
   regenerateKey: (id: string, sendEmail: boolean) => call<KeyResult>('POST', `/acessos/${id}/regenerar`, { sendEmail }),
   revokeKey: (id: string) => call<AccessKey>('POST', `/acessos/${id}/revogar`, {}),
 };

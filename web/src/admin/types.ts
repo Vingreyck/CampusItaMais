@@ -2,11 +2,14 @@ import type { Dependency, Status } from '@shared/types';
 
 export type Priority = 'mais_alta' | 'alta' | 'media' | 'baixa' | 'mais_baixa';
 
+export type Role = 'diretoria' | 'equipe';
+
 export interface Me {
   id: string;
   name: string;
   email: string;
   isMaster: boolean;
+  role: Role;
 }
 
 export interface TaskSummary {
@@ -103,6 +106,7 @@ export interface AccessKey {
   name: string;
   email: string;
   isMaster: boolean;
+  role: Role;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -272,4 +276,55 @@ export interface Monthly {
   edited: boolean;
   config: FollowupConfig;
   ai: boolean;
+}
+
+// ─────────────── Meu dia ───────────────
+export type MeetingStatus = 'agendada' | 'realizada' | 'cancelada';
+export interface AgendaMeeting {
+  id: string;
+  date: string;
+  time: string;
+  withWhom: string;
+  sector: string;
+  notes: string;
+  status: MeetingStatus;
+  result: string;
+  closedAt: string | null;
+  createdByName: string;
+}
+export interface MeetingPautaItem {
+  task: { id: string; code: number; title: string; priority: Priority; status: Status };
+  pending: { id: string; title: string }[];
+  impediments: number;
+}
+export interface MeetingPauta {
+  items: MeetingPautaItem[];
+  more: number;
+  suggested: number;
+}
+export interface ParsedMeeting {
+  date: string;
+  time: string;
+  withWhom: string;
+  sector: string;
+  notes: string;
+  raw: string;
+}
+export interface PersonalItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+export interface MeuDia {
+  today: string;
+  day: string;
+  now: string;
+  me: { name: string; role: Role };
+  meetings: (AgendaMeeting & { pauta: MeetingPauta | null })[];
+  decisions: { task: TaskSummary; reasons: string[]; nextStep: string }[];
+  team: { taskId: string; code: number; title: string; people: string[]; messages: string[]; at: string }[];
+  teamTotal: number;
+  unrecorded: AgendaMeeting[];
+  tomorrow: AgendaMeeting[];
+  personal: PersonalItem[];
 }

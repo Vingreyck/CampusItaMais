@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Check, Copy, KeyRound, RefreshCw, ShieldCheck, ShieldOff, UserPlus, X } from 'lucide-react';
 import { formatDateTime } from '@shared/format';
 import { api } from './api';
-import type { AccessKey, Me } from './types';
+import type { AccessKey, Me, Role } from './types';
 import { Avatar, Button, inputCls, Label, Spinner } from './ui';
 
 export function AccessPage() {
@@ -15,6 +15,7 @@ export function AccessPage() {
   const { data: keys, isLoading } = useQuery({ queryKey: ['keys'], queryFn: api.keys });
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [role, setRole] = useState<Role>('equipe');
   const [sendEmail, setSendEmail] = useState(true);
   const [result, setResult] = useState<{ name: string; link: string; emailStatus: string | null } | null>(null);
 
@@ -24,17 +25,27 @@ export function AccessPage() {
   };
 
   const create = useMutation({
-    mutationFn: () => api.createKey({ name: name.trim(), email: email.trim(), sendEmail: sendEmail && !!email.trim() }),
+    mutationFn: () => api.createKey({ name: name.trim(), email: email.trim(), sendEmail: sendEmail && !!email.trim(), role }),
     onSuccess: (r) => {
       onKeyResult(r);
       setName('');
       setEmail('');
+      setRole('equipe');
     },
     onError: (e: Error) => toast.error(e.message),
   });
   const regenerate = useMutation({
     mutationFn: (k: AccessKey) => api.regenerateKey(k.id, !!k.email),
     onSuccess: onKeyResult,
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const changeRole = useMutation({
+    mutationFn: (v: { id: string; role: Role }) => api.setKeyRole(v.id, v.role),
+    onSuccess: (k) => {
+      qc.invalidateQueries({ queryKey: ['keys'] });
+      qc.invalidateQueries({ queryKey: ['me'] });
+      toast.success(k.role === 'diretoria' ? `${k.name} agora abre o painel no “Meu dia”` : `${k.name} agora abre o painel no Quadro`);
+    },
     onError: (e: Error) => toast.error(e.message),
   });
   const revoke = useMutation({
@@ -93,6 +104,10 @@ export function AccessPage() {
             <input type="checkbox" checked={sendEmail} disabled={!email} onChange={(e) => setSendEmail(e.target.checked)} className="size-4 accent-slate-900" />
             Enviar o link para o e-mail da pessoa
           </label>
+          <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+            <input type="checkbox" checked={role === 'diretoria'} onChange={(e) => setRole(e.target.checked ? 'diretoria' : 'equipe')} className="size-4 accent-slate-900" />
+            Perfil <strong>Diretoria</strong>: abre o painel direto no “Meu dia” (agenda, decisões do dia e lista pessoal)
+          </label>
         </form>
 
         <AnimatePresence>
@@ -113,10 +128,22 @@ export function AccessPage() {
                     {k.revokedAt && <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 uppercase">revogado</span>}
                   </p>
                   <p className="text-xs text-slate-400">
+                    {k.role === 'diretoria' && <span className="mr-1 font-semibold text-sky-700">Diretoria ·</span>}
                     {k.email && `${k.email} · `}criado em {formatDateTime(k.createdAt)}
                     {k.lastUsedAt ? ` · último uso ${formatDateTime(k.lastUsedAt)}` : ' · nunca usado'}
                   </p>
                 </div>
+                {!k.revokedAt && (
+                  <select
+                    aria-label={`Perfil de ${k.name}`}
+                    value={k.role}
+                    onChange={(e) => changeRole.mutate({ id: k.id, role: e.target.value as Role })}
+                    className="h-8 rounded-lg bg-slate-50 px-2 text-xs font-semibold text-slate-700 ring-1 ring-slate-200"
+                  >
+                    <option value="equipe">Equipe</option>
+                    <option value="diretoria">Diretoria</option>
+                  </select>
+                )}
                 {!k.isMaster && (
                   <div className="flex gap-1">
                     <Button

@@ -31,6 +31,11 @@ Só a planta 3D e o filtro, como pedido:
   - **Relatório mensal**: capa, apresentação, desenvolvimento, quadro de evolução mês a mês, avanços e tabela de reuniões. O texto já vem redigido com os números do mês; pode ser editado, salvo (por mês) ou redigido pela IA (Groq). A evolução usa uma fotografia diária das contagens.
   - **Pauta por setor** (ex.: DIACI): traz as ações com subtarefa “Reunião com a DIACI” e também as que tratam do assunto do setor (palavras editáveis), que entram na pauta com 1 clique e **Análise por prioridade** (ex.: em análise + altíssima).
 - **App instalável**: o painel pode ser instalado como aplicativo (janela própria, sem barra do navegador, ícone na área de trabalho/celular) pelo botão “Instalar como app” do menu lateral ou pelo menu do Chrome/Edge. O manifesto e os ícones ficam dentro do painel e só são entregues com sessão; o site público não anuncia nada. A sessão se renova a cada uso (vale 30 dias sem abrir).
+- **Meu dia** (perfil **Diretoria**): quem tem o perfil Diretoria (definido em Acessos) abre o painel direto nesta tela, que mostra só o que importa hoje:
+  - **Agenda** cadastrada em segundos por texto ou voz: “14h DIACI”, “amanhã 9h Prof. João sobre o refeitório”, várias de uma vez (“amanhã 9h DIACI, 14h CTI e 16h Reitoria”). Reunião com um setor já nasce com a **pauta** (ações com subtarefa citando o setor).
+  - **Registrar resultado**: ditar ou escrever a ata; conclui as subtarefas tratadas (ex.: “Reunião com a DIACI”) e guarda a ata como comentário nas ações. Pauta do setor, relatório mensal e histórico se atualizam sozinhos.
+  - **Para decidir hoje**: até 5 ações urgentes que não estão em nenhuma reunião do dia, com motivo e próximo passo; a primeira é a “Prioridade do dia”.
+  - **A equipe mexeu** (últimas 24 h), **Pessoal** (lembretes privados: ninguém mais vê, nem a chave mestra) e **Fechar o dia** (reuniões sem registro + o que tem amanhã).
 - **Mapeamento de impedimentos** (menu “Impedimentos”): registra os obstáculos que dificultam ou impedem a execução das ações do Plano de Gestão. Cada impedimento tem: **ação vinculada** (escolhida entre as ações já cadastradas, para não duplicar informação; ou o eixo em texto livre), descrição do problema, **categoria** (financeiro, estrutural, administrativo, operacional, outros), **impacto** (baixo, médio, alto), responsável, **providência necessária**, **prazo** e **situação** (em análise, em resolução, resolvido).
   - Painel de indicadores (total, por situação, impacto alto em aberto e prazo vencido; clicar filtra a lista), busca por nome ou descrição, filtros por impacto e categoria, edição e troca rápida de situação.
   - Identificação visual: faixa e etiqueta coloridas por situação, barras de impacto e selo “Atrasado”. Resolvidos vão para o fim da lista.
@@ -86,8 +91,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ## Testes
 
 ```bash
-npm test            # API: 93 cenários (porteiro do painel, quadro, subtarefas, documentos, e-mail, mapa, relatório, pautas e relatório mensal, acessos, importação do Jira, IA com a Groq simulada)
-npm run test:e2e    # navegador: 42 cenários no build de produção (a Groq é simulada por e2e/fake-groq.mjs) (site público e painel, como uma pessoa usaria)
+npm test            # API: 101 cenários (porteiro do painel, quadro, subtarefas, documentos, e-mail, mapa, relatório, pautas e relatório mensal, acessos, importação do Jira, IA com a Groq simulada)
+npm run test:e2e    # navegador: 46 cenários no build de produção (a Groq é simulada por e2e/fake-groq.mjs) (site público e painel, como uma pessoa usaria)
 ```
 
 No GitHub, os dois rodam sozinhos a cada push (`.github/workflows/ci.yml`).

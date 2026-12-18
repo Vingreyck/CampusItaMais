@@ -9,6 +9,7 @@ import { BoardPage } from './BoardPage';
 import { TaskModal } from './TaskModal';
 import { MapPage } from './MapPage';
 import { PautasPage } from './PautasPage';
+import { MeuDiaPage } from './MeuDiaPage';
 import { ReportPage } from './ReportPage';
 import { ImpedimentsPage } from './ImpedimentsPage';
 import { AccessPage } from './AccessPage';
@@ -38,6 +39,7 @@ createRoot(document.getElementById('root')!).render(
             <Route index element={null} />
             <Route path="tarefa/:taskId" element={<TaskModal />} />
           </Route>
+          <Route path="hoje" element={<MeuDiaPage />} />
           <Route path="mapa" element={<MapPage />} />
           <Route path="impedimentos" element={<ImpedimentsPage />} />
           <Route path="pautas" element={<PautasPage />} />

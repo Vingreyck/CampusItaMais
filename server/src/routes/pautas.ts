@@ -96,9 +96,8 @@ pautasRouter.get('/pautas/setores', async (_req, res) => {
   res.json({ sectors: stats });
 });
 
-/** Pauta de reunião: todas as ações que têm subtarefa citando o setor. */
-pautasRouter.get('/pautas', async (req, res) => {
-  const { setor } = z.object({ setor: z.string().trim().min(2).max(60) }).parse(req.query);
+/** Pauta de um setor: ações com subtarefa citando o setor, as já tratadas e as sugeridas pelo assunto. Usada também pelo “Meu dia”. */
+export async function sectorAgenda(setor: string) {
   const { allTasks, subsByTask, impByTask } = await loadAll();
   const sector = canonical(setor);
 
@@ -142,13 +141,10 @@ pautasRouter.get('/pautas', async (req, res) => {
         .map((x) => ({ task: brief(x.t, x.subs), hits: x.hits, openImpediments: impByTask.get(x.t.id) ?? [] }))
     : [];
 
-  res.json({
+  return {
     sector,
     area,
     suggested,
-    generatedAt: new Date(),
-    generatedBy: req.user!.name,
-    today: todayLocal(),
     agenda,
     handled,
     summary: {
@@ -156,7 +152,14 @@ pautasRouter.get('/pautas', async (req, res) => {
       pendingSubtasks: agenda.reduce((n, i) => n + i.matches.filter((s) => !s.done).length, 0),
       highestPriority: agenda.filter((i) => i.task.priority === 'mais_alta').length,
     },
-  });
+  };
+}
+
+/** Pauta de reunião: todas as ações que têm subtarefa citando o setor. */
+pautasRouter.get('/pautas', async (req, res) => {
+  const { setor } = z.object({ setor: z.string().trim().min(2).max(60) }).parse(req.query);
+  const a = await sectorAgenda(setor);
+  res.json({ ...a, generatedAt: new Date(), generatedBy: req.user!.name, today: todayLocal() });
 });
 
 /** Análise das ações filtradas por situação e prioridade (padrão: Em análise + Altíssima). */

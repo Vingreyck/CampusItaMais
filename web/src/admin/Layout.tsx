@@ -1,12 +1,14 @@
-import { NavLink, Outlet } from 'react-router';
+import { useEffect } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Download, ExternalLink, FileBarChart, KeyRound, Presentation, LogOut, Map, OctagonAlert, SquareKanban } from 'lucide-react';
+import { Download, ExternalLink, Sunrise, FileBarChart, KeyRound, Presentation, LogOut, Map, OctagonAlert, SquareKanban } from 'lucide-react';
 import { useInstall } from './useInstall';
 import { api } from './api';
 import { Avatar, Spinner } from './ui';
 
 const NAV = [
+  { to: '/hoje', label: 'Meu dia', icon: Sunrise },
   { to: '/', label: 'Quadro', icon: SquareKanban, end: true },
   { to: '/mapa', label: 'Mapa do campus', icon: Map },
   { to: '/impedimentos', label: 'Impedimentos', icon: OctagonAlert },
@@ -18,6 +20,15 @@ const NAV = [
 export function Layout() {
   const me = useQuery({ queryKey: ['me'], queryFn: api.me });
   const install = useInstall();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Diretoria: o app abre direto no “Meu dia” (uma vez por sessão; depois o Quadro continua acessível normalmente).
+  useEffect(() => {
+    if (me.data?.role !== 'diretoria' || location.pathname !== '/' || sessionStorage.getItem('cim-home')) return;
+    sessionStorage.setItem('cim-home', '1');
+    navigate('/hoje', { replace: true });
+  }, [me.data?.role, location.pathname, navigate]);
 
   if (!me.data) {
     return (

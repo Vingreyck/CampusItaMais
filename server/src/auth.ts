@@ -17,6 +17,8 @@ export interface SessionUser {
   name: string;
   email: string;
   isMaster: boolean;
+  /** diretoria (abre em “Meu dia”) | equipe */
+  role: 'diretoria' | 'equipe';
 }
 
 declare global {
@@ -88,7 +90,7 @@ export async function resolveSession(req: Request, res?: Response): Promise<Sess
   }
   if (res && payload.iat && now / 1000 - payload.iat > RENEW_AFTER_S) issueSession(res, key);
 
-  return { id: key.id, name: key.name, email: key.email, isMaster: key.isMaster };
+  return { id: key.id, name: key.name, email: key.email, isMaster: key.isMaster, role: key.role === 'diretoria' ? 'diretoria' : 'equipe' };
 }
 
 const notFoundJson = { error: 'Rota não encontrada' };

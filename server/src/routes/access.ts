@@ -57,6 +57,7 @@ const keyColumns = {
   name: accessKeys.name,
   email: accessKeys.email,
   isMaster: accessKeys.isMaster,
+  role: accessKeys.role,
   createdAt: accessKeys.createdAt,
   lastUsedAt: accessKeys.lastUsedAt,
   revokedAt: accessKeys.revokedAt,
@@ -83,17 +84,26 @@ adminAccessRouter.post('/acessos', async (req, res) => {
       name: z.string().trim().min(2, 'Informe o nome da pessoa').max(120),
       email: z.string().trim().toLowerCase().pipe(z.union([z.literal(''), z.email('E-mail inválido')])).default(''),
       sendEmail: z.boolean().default(false),
+      role: z.enum(['diretoria', 'equipe']).default('equipe'),
     })
     .parse(req.body);
   const token = generateToken();
   const [created] = await db
     .insert(accessKeys)
-    .values({ name: data.name, email: data.email, tokenHash: hashToken(token) })
+    .values({ name: data.name, email: data.email, role: data.role, tokenHash: hashToken(token) })
     .returning(keyColumns);
   const link = accessLink(token);
   const emailStatus = data.sendEmail ? await deliver(link, data.name, data.email, req.user!.name) : null;
   // O link só é mostrado agora: guardamos apenas o hash.
   res.status(201).json({ key: created, link, emailStatus });
+});
+
+/** Perfil do acesso: só muda a tela inicial (Diretoria abre em “Meu dia”). Vale também para a chave mestra. */
+adminAccessRouter.patch('/acessos/:id', async (req, res) => {
+  const { role } = z.object({ role: z.enum(['diretoria', 'equipe']) }).parse(req.body);
+  const [updated] = await db.update(accessKeys).set({ role }).where(eq(accessKeys.id, req.params.id)).returning(keyColumns);
+  if (!updated) throw notFound('Acesso');
+  res.json(updated);
 });
 
 adminAccessRouter.post('/acessos/:id/regenerar', async (req, res) => {

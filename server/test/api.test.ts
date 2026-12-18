@@ -40,6 +40,7 @@ const { ensureMasterKey, seedDemo } = await import('../src/seed');
 const { createApp } = await import('../src/app');
 const { env } = await import('../src/env');
 const { todayLocal } = await import('../src/util');
+const { parseAgenda, addDays } = await import('../src/agendaParse');
 const { fileToText } = await import('../src/ai/extract');
 const { maskPii } = await import('../src/ai/mask');
 const { resetModelCache } = await import('../src/ai/groq');
@@ -1507,6 +1508,139 @@ describe('exclusão de projeto', () => {
     assert.equal((await admin.del(`/api/admin/tasks/${taskId}`)).status, 200);
     assert.equal((await admin.get(`/api/admin/tasks/${taskId}`)).status, 404);
     assert.equal(fs.readdirSync(path.join(dataDir, 'uploads')).length, before - 2);
+  });
+});
+
+// ------------------------------------------------------------------ Meu dia (Diretoria)
+describe('Meu dia: agenda, decisões do dia, registro de reunião e lista pessoal', () => {
+  const diretor = new Browser();
+  const taskIds: string[] = [];
+  const meetingIds: string[] = [];
+  let diretorKeyId = '';
+  let diaciTask = '';
+  let diaciSub = '';
+  const today = todayLocal();
+
+  before(async () => {
+    const k = await admin.post('/api/admin/acessos', { name: 'Diretor Teste', role: 'diretoria' });
+    assert.equal(k.status, 201, JSON.stringify(k.json));
+    diretorKeyId = k.json.key.id;
+    assert.equal(k.json.key.role, 'diretoria');
+    assert.equal(await diretor.login(tokenOf(k.json.link)), 204);
+    const mk = async (body: object) => {
+      const r = await admin.post('/api/admin/tasks', body);
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+      taskIds.push(r.json.id);
+      return r.json;
+    };
+    const a = await mk({ title: 'MeuDia · refeitório universitário', status: 'em_analise', priority: 'mais_alta', category: 'Infraestrutura' });
+    diaciTask = a.id;
+    diaciSub = (await admin.post(`/api/admin/tasks/${a.id}/subtasks`, { title: 'Reunião com a DIACI' })).json.id;
+    await mk({ title: 'MeuDia · ação urgente fora das reuniões', status: 'em_analise', priority: 'mais_alta', category: 'Gestão Administrativa e de Pessoal' });
+  });
+
+  test('interpreta frases de agenda (datas, horas, várias de uma vez, setores)', () => {
+    const base = '2026-12-18'; // sexta-feira
+    const r = parseAgenda('amanhã 9h DIACI, 14h Coordenação de Física e 16h Reitoria', base);
+    assert.deepEqual(r.map((m: any) => [m.date, m.time, m.withWhom, m.sector]), [
+      ['2026-12-19', '09:00', 'DIACI', 'DIACI'],
+      ['2026-12-19', '14:00', 'Coordenação de Física', ''],
+      ['2026-12-19', '16:00', 'Reitoria', 'REITORIA'],
+    ]);
+    const [p] = parseAgenda('sexta às 9 reunião com o Prof. João sobre o refeitório', base);
+    assert.deepEqual([p.date, p.time, p.withWhom, p.notes], ['2026-12-18', '09:00', 'Prof. João', 'refeitório']);
+    assert.equal(parseAgenda('Reunião com a diaci às 3 da tarde', base)[0].time, '15:00');
+    assert.equal(parseAgenda('reunião com a diaci', base)[0].withWhom, 'DIACI');
+    assert.equal(parseAgenda('05/01 8h DIPEXI', base)[0].date, '2027-01-05');
+    assert.equal(parseAgenda('próxima sexta 14:00 Luzia', base)[0].date, '2026-12-25');
+    assert.equal(parseAgenda('CPGI', base)[0].sector, 'CPPGI');
+    assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  });
+
+  test('só quem tem sessão; o perfil vem na sessão e pode ser trocado', async () => {
+    for (const url of ['/api/admin/meu-dia', '/api/admin/pessoal']) assert.equal((await anon.get(url)).status, 404);
+    assert.equal((await diretor.get('/api/admin/me')).json.role, 'diretoria');
+    assert.equal((await admin.get('/api/admin/me')).json.role, 'equipe');
+    assert.equal((await admin.patch(`/api/admin/acessos/${diretorKeyId}`, { role: 'equipe' })).json.role, 'equipe');
+    assert.equal((await diretor.get('/api/admin/me')).json.role, 'equipe');
+    await admin.patch(`/api/admin/acessos/${diretorKeyId}`, { role: 'diretoria' });
+    assert.equal((await admin.patch(`/api/admin/acessos/${diretorKeyId}`, { role: 'chefe' })).status, 400);
+  });
+
+  test('cadastro rápido por frase cria várias reuniões; a do setor já vem com a pauta', async () => {
+    const prev = await diretor.post('/api/admin/agenda/interpretar', { text: 'hoje 23:59 DIACI; amanhã 9h Prof. Fulano Beltrano sobre o orçamento' });
+    assert.equal(prev.json.items.length, 2);
+    const r = await admin.post('/api/admin/agenda', { text: 'hoje 23:59 DIACI; amanhã 9h Prof. Fulano Beltrano sobre o orçamento' });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(r.json.length, 2);
+    meetingIds.push(...r.json.map((m: any) => m.id));
+    assert.equal((await admin.post('/api/admin/agenda', { text: '14h' })).status, 400, 'sem com quem: recusa');
+
+    const d = await diretor.get('/api/admin/meu-dia');
+    assert.equal(d.status, 200, JSON.stringify(d.json));
+    const m = d.json.meetings.find((x: any) => x.sector === 'DIACI');
+    assert.ok(m, 'reunião de hoje com a DIACI');
+    const item = m.pauta.items.find((i: any) => i.task.id === diaciTask);
+    assert.ok(item, 'a ação com “Reunião com a DIACI” entra na pauta');
+    assert.deepEqual(item.pending.map((s: any) => s.id), [diaciSub]);
+    assert.ok(d.json.tomorrow.some((x: any) => x.withWhom === 'Prof. Fulano Beltrano' && x.notes === 'orçamento'));
+  });
+
+  test('decisões do dia: no máximo 5, com motivo, sem repetir o que já está na pauta de hoje', async () => {
+    const d = (await diretor.get('/api/admin/meu-dia')).json;
+    assert.ok(d.decisions.length <= 5);
+    assert.ok(d.decisions.some((x: any) => x.task.title === 'MeuDia · ação urgente fora das reuniões' && x.reasons.some((r: string) => /altíssima/.test(r))));
+    assert.ok(!d.decisions.some((x: any) => x.task.id === diaciTask), 'já será tratada na reunião com a DIACI');
+    assert.ok(d.team.some((t: any) => t.title.startsWith('MeuDia ·') && t.people.includes('Direção (teste)')), 'mostra o que a equipe mexeu');
+  });
+
+  test('registrar a reunião conclui a subtarefa, comenta a ata na ação e tira da pauta do setor', async () => {
+    const id = meetingIds[0];
+    const p = (await diretor.get(`/api/admin/agenda/${id}/pauta`)).json;
+    assert.ok(p.pauta.items.some((i: any) => i.task.id === diaciTask));
+    const r = await diretor.post(`/api/admin/agenda/${id}/registrar`, { result: 'DIACI vai levantar o orçamento do refeitório até dia 10.', subtaskIds: [diaciSub], comment: true });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([r.json.completed, r.json.commented, r.json.meeting.status], [1, 1, 'realizada']);
+    const t = (await admin.get(`/api/admin/tasks/${diaciTask}`)).json;
+    assert.equal(t.subtasks.find((s: any) => s.id === diaciSub).done, true);
+    assert.ok(t.comments.some((c: any) => /Reunião com DIACI em .*levantar o orçamento/s.test(c.body) && c.authorName === 'Diretor Teste'));
+    const pauta = (await admin.get('/api/admin/pautas?setor=DIACI')).json;
+    assert.ok(!pauta.agenda.some((i: any) => i.task.id === diaciTask));
+    assert.ok(pauta.handled.some((i: any) => i.task.id === diaciTask));
+  });
+
+  test('reunião que já passou sem registro aparece para fechar o dia', async () => {
+    const y = (await admin.post('/api/admin/agenda', { date: addDays(today, -1), time: '10:00', withWhom: 'SECOMI' })).json[0];
+    meetingIds.push(y.id);
+    assert.equal(y.sector, 'SECOMI');
+    const d = (await diretor.get('/api/admin/meu-dia')).json;
+    assert.ok(d.unrecorded.some((m: any) => m.id === y.id));
+    assert.ok(!d.unrecorded.some((m: any) => m.id === meetingIds[0]), 'a registrada não aparece');
+    // cancelar também tira da lista
+    assert.equal((await admin.patch(`/api/admin/agenda/${y.id}`, { status: 'cancelada' })).json.status, 'cancelada');
+    assert.ok(!(await diretor.get('/api/admin/meu-dia')).json.unrecorded.some((m: any) => m.id === y.id));
+  });
+
+  test('lista pessoal é privada: nem a chave mestra vê ou mexe', async () => {
+    const r = await diretor.post('/api/admin/pessoal', { text: 'Ligar para o dentista\n- Comprar presente da Ana' });
+    assert.equal(r.status, 201);
+    assert.deepEqual(r.json.map((p: any) => p.text), ['Ligar para o dentista', 'Comprar presente da Ana']);
+    const mine = (await diretor.get('/api/admin/meu-dia')).json.personal;
+    assert.equal(mine.length, 2);
+    assert.equal((await admin.get('/api/admin/meu-dia')).json.personal.length, 0);
+    const id = r.json[0].id;
+    assert.equal((await admin.patch(`/api/admin/pessoal/${id}`, { done: true })).status, 404);
+    assert.equal((await admin.del(`/api/admin/pessoal/${id}`)).status, 404);
+    assert.equal((await diretor.patch(`/api/admin/pessoal/${id}`, { done: true })).json.done, true);
+    const after = (await diretor.get('/api/admin/meu-dia')).json.personal;
+    assert.ok(after.some((p: any) => p.id === id && p.done), 'feito hoje continua visível até amanhã');
+    for (const p of r.json) assert.equal((await diretor.del(`/api/admin/pessoal/${p.id}`)).status, 200);
+  });
+
+  test('limpeza', async () => {
+    for (const id of meetingIds) assert.equal((await admin.del(`/api/admin/agenda/${id}`)).status, 200);
+    for (const id of taskIds) assert.equal((await admin.del(`/api/admin/tasks/${id}`)).status, 200);
+    await admin.post(`/api/admin/acessos/${diretorKeyId}/revogar`, {});
   });
 });
 

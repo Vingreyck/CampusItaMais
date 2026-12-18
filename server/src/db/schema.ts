@@ -25,6 +25,8 @@ export const accessKeys = pgTable('access_keys', {
   email: text('email').notNull().default(''),
   tokenHash: text('token_hash').notNull().unique(),
   isMaster: boolean('is_master').notNull().default(false),
+  // diretoria (abre em "Meu dia") | equipe (abre no quadro). Só muda a tela inicial: todos veem o painel inteiro.
+  role: text('role').notNull().default('equipe'),
   createdAt: createdAt(),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -216,3 +218,48 @@ export const impedimentEvents = pgTable(
 export type TaskRow = typeof tasks.$inferSelect;
 export type SubtaskRow = typeof subtasks.$inferSelect;
 export type DocumentRow = typeof documents.$inferSelect;
+
+/**
+ * Agenda da Direção: reuniões do dia (presenciais, cadastradas em segundos por texto ou voz).
+ * Ligada a um setor, a reunião já nasce com a pauta (ações com subtarefa citando o setor).
+ */
+export const agenda = pgTable(
+  'agenda',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    date: date('date').notNull(),
+    // HH:MM ou vazio (sem horário definido)
+    time: text('time').notNull().default(''),
+    // Com quem: setor ou pessoa, como foi escrito
+    withWhom: text('with_whom').notNull(),
+    // Sigla do setor reconhecida (vazia quando é uma pessoa)
+    sector: text('sector').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    // agendada | realizada | cancelada
+    status: text('status').notNull().default('agendada'),
+    // Resultado / ata (texto ou ditado)
+    result: text('result').notNull().default(''),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name').notNull().default(''),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('agenda_date_idx').on(t.date)],
+);
+
+/** Lista pessoal (tarefas e notas): visível só para o dono da chave, ninguém mais. */
+export const personalItems = pgTable(
+  'personal_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    done: boolean('done').notNull().default(false),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('personal_items_owner_idx').on(t.ownerId)],
+);

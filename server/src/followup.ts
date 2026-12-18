@@ -26,7 +26,7 @@ const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
-const PRIORITY_WEIGHT: Record<string, number> = { mais_alta: 50, alta: 30, media: 8, baixa: 2, mais_baixa: 0 };
+export const PRIORITY_WEIGHT: Record<string, number> = { mais_alta: 50, alta: 30, media: 8, baixa: 2, mais_baixa: 0 };
 
 /** O que cada tema do painel cobre (aparece na pauta, para a reunião começar já situada). */
 const SCOPE: Record<string, string> = {
@@ -114,7 +114,7 @@ export function meetingsOf(b: Board, today: string): Meeting[] {
 
 // ───────────────────────────── urgência ─────────────────────────────
 
-function urgency(t: TaskRow, subs: SubRow[], imps: ImpRow[], today: string) {
+export function urgency(t: TaskRow, subs: SubRow[], imps: ImpRow[], today: string) {
   let score = PRIORITY_WEIGHT[t.priority] ?? 0;
   const reasons: string[] = [];
   if (t.priority === 'mais_alta' || t.priority === 'alta') reasons.push(`prioridade ${PRIORITY_LABEL[t.priority as keyof typeof PRIORITY_LABEL].toLowerCase()}`);
