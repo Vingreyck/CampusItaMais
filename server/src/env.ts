@@ -83,6 +83,9 @@ export const env = {
     baseUrl: (e.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
     model: optional(e.GROQ_MODEL),
     sttModel: optional(e.GROQ_STT_MODEL) || 'whisper-large-v3-turbo',
+    // Modelo menor para separar os pontos de reuniões longas: tem cota gratuita própria (dobra a capacidade diária).
+    // "false" desliga e usa só o modelo principal.
+    pointsModel: e.GROQ_POINTS_MODEL === undefined ? 'openai/gpt-oss-20b' : optional(e.GROQ_POINTS_MODEL),
     dailyLimit: Number(e.AI_DAILY_LIMIT) || 40,
   },
   siteDist: path.join(REPO_ROOT, 'web', 'dist', 'site'),

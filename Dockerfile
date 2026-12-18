@@ -15,6 +15,10 @@ FROM node:22-slim
 ENV NODE_ENV=production
 WORKDIR /app
 
+# ffmpeg (pacote oficial do Debian): gravações de reunião viram voz compacta, sem silêncios longos e com volume
+# igualado, e arquivos longos (2 h do Gravador do celular, vídeo do Meet) são cortados para a transcrição.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server/package.json ./server/package.json

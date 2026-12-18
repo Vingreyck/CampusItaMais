@@ -112,3 +112,50 @@ test('gravação interrompida (app fechou) não se perde: dá para resumir o que
   await expect(dialog).toBeHidden();
   await expect(card(page, 'COADI').getByRole('button', { name: 'Gravar' })).toBeVisible();
 });
+
+/** WAV estéreo 44,1 kHz: tom, silêncio, tom (passa de 24 MB, como um arquivo do Gravador do celular). */
+function wav(parts: { s: number; hz: number }[]) {
+  const rate = 44100;
+  const total = parts.reduce((a, p) => a + p.s, 0) * rate;
+  const buf = Buffer.alloc(44 + total * 4);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + total * 4, 4);
+  buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(total * 4, 40);
+  let i = 0;
+  for (const p of parts)
+    for (let k = 0; k < p.s * rate; k++, i++) {
+      const v = p.hz ? Math.round(Math.sin((2 * Math.PI * p.hz * k) / rate) * 9000) : 0;
+      buf.writeInt16LE(v, 44 + i * 4);
+      buf.writeInt16LE(v, 46 + i * 4);
+    }
+  return buf;
+}
+
+test('arquivo longo de outro app (28 MB): envio com andamento, o servidor converte e a IA resume', async ({ page }) => {
+  test.skip(!process.env.FFMPEG_PATH, 'ffmpeg não informado (FFMPEG_PATH)');
+  await enter(page);
+  await page.getByRole('button', { name: 'Gravar reunião' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Gravar Reunião gravada' });
+  await expect(dialog.getByRole('button', { name: /Enviar arquivo \(até 300 MB\)/ })).toBeVisible();
+  const big = wav([
+    { s: 40, hz: 300 },
+    { s: 30, hz: 0 },
+    { s: 90, hz: 500 },
+  ]);
+  expect(big.length).toBeGreaterThan(24 * 1024 * 1024);
+  await dialog.getByLabel('Arquivo de áudio da reunião').setInputFiles({ name: 'Gravação 12.wav', mimeType: 'audio/wav', buffer: big });
+  await expect(dialog.getByText(/Enviando “Gravação 12.wav”… \d+%|Preparando o áudio/)).toBeVisible();
+  await expect(dialog.getByLabel('Com quem foi a reunião')).toHaveValue('Reitoria', { timeout: 60_000 });
+  await expect(dialog.getByText(/A IA ouviu 2:40/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Descartar' }).click();
+  await expect(dialog).toBeHidden();
+});

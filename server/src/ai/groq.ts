@@ -65,13 +65,31 @@ export async function resolveModel(force = false): Promise<{ id: string | null; 
   return modelCache;
 }
 
+let listCache: { at: number; ids: string[] } | null = null;
+
+/** Modelos de conversa ativos na conta (vale também quando GROQ_MODEL está fixo). Vazio se a lista falhar. */
+export async function availableModels(): Promise<string[]> {
+  if (!env.ai.model) return (await resolveModel().catch(() => ({ available: [] as string[] }))).available;
+  if (listCache && Date.now() - listCache.at < 10 * 60 * 1000) return listCache.ids;
+  try {
+    const res = await groqFetch('/models', { headers: headers(false) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { data?: { id: string; active?: boolean }[] };
+    listCache = { at: Date.now(), ids: (data.data ?? []).filter((m) => m.active !== false && !NOT_CHAT.test(m.id)).map((m) => m.id) };
+    return listCache.ids;
+  } catch {
+    return [];
+  }
+}
+
 export const resetModelCache = () => {
   modelCache = null;
+  listCache = null;
 };
 
 /** Pede uma resposta em JSON. Devolve o objeto já convertido (a validação do conteúdo é de quem chamou). */
-export async function chatJson(system: string, user: string, opts: { maxTokens?: number } = {}): Promise<unknown> {
-  const { id } = await resolveModel();
+export async function chatJson(system: string, user: string, opts: { maxTokens?: number; model?: string } = {}): Promise<unknown> {
+  const id = opts.model || (await resolveModel()).id;
   if (!id) throw new HttpError(502, 'Nenhum modelo de conversa está disponível na sua conta da Groq.');
   const body = {
     model: id,
@@ -86,7 +104,7 @@ export async function chatJson(system: string, user: string, opts: { maxTokens?:
   const res = await groqFetch('/chat/completions', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
   if (!res.ok) {
     // Modelo aposentado/inexistente: refaz a busca na lista e tenta uma vez com outro.
-    if ((res.status === 400 || res.status === 404) && !env.ai.model) {
+    if ((res.status === 400 || res.status === 404) && !env.ai.model && !opts.model) {
       const text = await res.clone().text();
       if (/model/i.test(text) && /(not found|decommission|does not exist|no longer)/i.test(text)) {
         resetModelCache();

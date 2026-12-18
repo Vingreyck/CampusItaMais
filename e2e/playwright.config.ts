@@ -59,6 +59,8 @@ export default defineConfig({
       GROQ_API_KEY: 'gsk_e2e_teste',
       GROQ_BASE_URL: `http://localhost:${FAKE_GROQ_PORT}/openai/v1`,
       AI_DAILY_LIMIT: '50',
+      // ffmpeg opcional na máquina de testes (no Railway ele vem na imagem)
+      FFMPEG_PATH: process.env.FFMPEG_PATH ?? '',
     },
   },
   ],

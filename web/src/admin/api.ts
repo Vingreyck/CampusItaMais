@@ -163,19 +163,30 @@ export const api = {
 
   startRecording: (meetingId?: string) => call<Recording>('POST', '/gravacoes', meetingId ? { meetingId } : {}),
   recording: (id: string) => call<Recording>('GET', `/gravacoes/${id}`),
-  /** Envia um trecho de áudio cru; o mesmo número reenviado não duplica. */
-  uploadPart: async (id: string, seq: number, audio: Blob, durationS: number) => {
-    const res = await fetch(`/api/admin/gravacoes/${id}/partes/${seq}`, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: { ...ADMIN_HEADERS, 'Content-Type': audio.type || 'audio/webm', 'X-Duracao': String(Math.round(durationS)) },
-      body: audio,
-    });
-    if (!res.ok) {
-      const data = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new ApiError(res.status, data?.error ?? `Erro ${res.status}`);
-    }
-  },
+  recordingLimits: () => call<{ maxFileMb: number; converts: boolean }>('GET', '/gravacoes-limites'),
+  /** Envia um trecho de áudio cru (ou um arquivo inteiro); o mesmo número reenviado não duplica. */
+  uploadPart: (id: string, seq: number, audio: Blob, durationS: number, onProgress?: (fraction: number) => void) =>
+    new Promise<void>((resolve, reject) => {
+      // XHR (e não fetch) para mostrar o andamento de arquivos grandes
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', `/api/admin/gravacoes/${id}/partes/${seq}`);
+      for (const [k, v] of Object.entries(ADMIN_HEADERS)) xhr.setRequestHeader(k, v);
+      xhr.setRequestHeader('Content-Type', audio.type || 'application/octet-stream');
+      xhr.setRequestHeader('X-Duracao', String(Math.round(durationS)));
+      if (onProgress) xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) return resolve();
+        let message = `Erro ${xhr.status}`;
+        try {
+          message = (JSON.parse(xhr.responseText) as { error?: string }).error ?? message;
+        } catch {
+          /* resposta não-JSON */
+        }
+        reject(new ApiError(xhr.status, message));
+      };
+      xhr.onerror = () => reject(new ApiError(0, 'Falha de conexão ao enviar o áudio.'));
+      xhr.send(audio);
+    }),
   finishRecording: (id: string, durationS?: number) => call<Recording>('POST', `/gravacoes/${id}/encerrar`, durationS ? { durationS } : {}),
   deleteRecording: (id: string) => call<void>('DELETE', `/gravacoes/${id}`),
   transcriptUrl: (id: string) => `/api/admin/gravacoes/${id}/transcricao`,

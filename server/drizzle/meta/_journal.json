@@ -57,6 +57,13 @@
       "when": 1797598931244,
       "tag": "0007_gravacoes",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797602729001,
+      "tag": "0008_pontos_por_trecho",
+      "breakpoints": true
     }
   ]
 }

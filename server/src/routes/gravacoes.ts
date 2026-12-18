@@ -2,7 +2,13 @@
  * Gravação de reunião (fase 2 do Meu dia): o celular envia trechos durante a reunião, o servidor transcreve
  * em segundo plano e, ao encerrar, a IA monta a ata e propõe as mudanças, que o diretor confirma com um toque.
  */
-import express, { Router } from 'express';
+import { Router, type Request } from 'express';
+import { randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { and, desc, eq, inArray, max } from 'drizzle-orm';
 import { z } from 'zod';
 import { logActivity, touchTask } from '../activity';
@@ -10,6 +16,7 @@ import { isAiEnabled } from '../ai/groq';
 import { consumeUse } from '../ai/usage';
 import { db } from '../db';
 import { agenda, personalItems, recordingParts, recordings, subtasks, tasks } from '../db/schema';
+import { compactAudio, findFfmpeg } from '../audio';
 import { kickRecording, type Proposal } from '../meetingAi';
 import { HttpError, notFound, todayLocal } from '../util';
 import { detectSectorOf, registerMeeting, serializeMeeting } from './meuDia';
@@ -17,7 +24,48 @@ import { detectSectorOf, registerMeeting, serializeMeeting } from './meuDia';
 // Montado em /api/admin, atrás do adminApiGate.
 export const gravacoesRouter = Router();
 
-export const MAX_PART_MB = 24; // limite da Groq gratuita: 25 MB por arquivo
+export const MAX_RAW_MB = 24; // sem conversor: limite da Groq gratuita (25 MB por arquivo)
+export const MAX_UPLOAD_MB = 300; // com ffmpeg: o arquivo vira voz compacta (~11 MB/h) e é cortado em pedaços
+
+/** Quanto cabe por arquivo enviado (o app consulta para avisar antes de enviar). */
+export async function maxFileMb() {
+  return (await findFfmpeg()) ? MAX_UPLOAD_MB : MAX_RAW_MB;
+}
+
+/** Recebe o corpo cru direto no disco (arquivos de até centenas de MB não passam pela memória). */
+async function receiveToFile(req: Request, limitMb: number): Promise<{ file: string; size: number }> {
+  const file = path.join(os.tmpdir(), `cim-upload-${randomUUID()}`);
+  let size = 0;
+  const limit = limitMb * 1024 * 1024;
+  const tooBig = () => new HttpError(413, `O arquivo passa de ${limitMb} MB.${limitMb === MAX_RAW_MB ? ' Grave pelo app (ele divide sozinho) ou envie em partes.' : ''}`);
+  // Tamanho declarado acima do limite: nem lê (o app já confere antes de enviar)
+  if (Number(req.get('Content-Length')) > limit * 1.5) {
+    req.resume();
+    throw tooBig();
+  }
+  try {
+    await pipeline(
+      req,
+      async function* (source: AsyncIterable<Buffer>) {
+        // Passou do limite: para de gravar, mas lê o resto para a resposta chegar com a explicação
+        // (responder no meio do envio derruba a conexão e o celular só veria "falha de rede").
+        for await (const chunk of source) {
+          size += chunk.length;
+          if (size <= limit) yield chunk;
+        }
+      },
+      createWriteStream(file),
+    );
+  } catch (err) {
+    await fs.rm(file, { force: true }).catch(() => {});
+    throw err;
+  }
+  if (size > limit) {
+    await fs.rm(file, { force: true }).catch(() => {});
+    throw tooBig();
+  }
+  return { file, size };
+}
 const ADHOC = 'Reunião gravada';
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const hhmm = z.union([z.literal(''), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)]);
@@ -93,27 +141,50 @@ gravacoesRouter.get('/gravacoes/:id', async (req, res) => {
   res.json(await view(await getRec(req.params.id)));
 });
 
-// Trecho de áudio (corpo cru). Reenviar o mesmo número não duplica: a conexão do celular pode cair no meio.
-gravacoesRouter.put(
-  '/gravacoes/:id/partes/:seq',
-  express.raw({ type: () => true, limit: `${MAX_PART_MB}mb` }),
-  async (req, res) => {
-    const seq = z.coerce.number().int().min(0).max(10000).parse(req.params.seq);
-    const durationS = z.coerce.number().int().min(0).max(36000).catch(0).parse(req.get('X-Duracao'));
-    const rec = await getRec(req.params.id);
-    if (rec.status !== 'gravando' && rec.status !== 'erro') throw new HttpError(409, 'Esta gravação já foi encerrada.');
-    const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    if (audio.length < 500) throw new HttpError(400, 'Trecho de áudio vazio.');
-    const mime = (req.get('Content-Type') || 'audio/webm').split(';')[0].trim();
-    const [existing] = await db
-      .select({ id: recordingParts.id })
-      .from(recordingParts)
-      .where(and(eq(recordingParts.recordingId, rec.id), eq(recordingParts.seq, seq)));
-    if (!existing) await db.insert(recordingParts).values({ recordingId: rec.id, seq, durationS, mime, audio });
+// Trecho de áudio (corpo cru): um pedaço gravado pelo app ou um arquivo inteiro enviado.
+// Reenviar o mesmo número não duplica: a conexão do celular pode cair no meio.
+gravacoesRouter.get('/gravacoes-limites', async (_req, res) => {
+  res.json({ maxFileMb: await maxFileMb(), converts: !!(await findFfmpeg()) });
+});
+
+gravacoesRouter.put('/gravacoes/:id/partes/:seq', async (req, res) => {
+  const seq = z.coerce.number().int().min(0).max(10000).parse(req.params.seq);
+  const headerS = z.coerce.number().int().min(0).max(36000).catch(0).parse(req.get('X-Duracao'));
+  const rec = await getRec(req.params.id);
+  if (rec.status !== 'gravando' && rec.status !== 'erro') throw new HttpError(409, 'Esta gravação já foi encerrada.');
+  const [existing] = await db
+    .select({ id: recordingParts.id })
+    .from(recordingParts)
+    .where(and(eq(recordingParts.recordingId, rec.id), eq(recordingParts.seq, seq)));
+  if (existing) {
+    req.resume(); // descarta o corpo repetido
+    res.json({ ok: true, seq });
+    return;
+  }
+
+  const { file, size } = await receiveToFile(req, await maxFileMb());
+  try {
+    if (size < 500) throw new HttpError(400, 'Trecho de áudio vazio.');
+    let mime = (req.get('Content-Type') || 'audio/webm').split(';')[0].trim();
+    let durationS = headerS;
+    let audio: Buffer;
+    const compact = await compactAudio(file);
+    if (compact && compact.audio.length > 0) {
+      audio = compact.audio;
+      mime = 'audio/ogg';
+      durationS = headerS || compact.inputS;
+    } else {
+      // Sem conversor (ou formato que ele não leu): vai como veio, se couber na transcrição
+      if (size > MAX_RAW_MB * 1024 * 1024) throw new HttpError(400, 'Não consegui ler este arquivo de áudio. Envie em MP3, M4A, OGG, WAV ou WEBM.');
+      audio = await fs.readFile(file);
+    }
+    await db.insert(recordingParts).values({ recordingId: rec.id, seq, durationS, mime, audio }).onConflictDoNothing();
     kickRecording(rec.id);
-    res.status(existing ? 200 : 201).json({ ok: true, seq });
-  },
-);
+    res.status(201).json({ ok: true, seq, durationS });
+  } finally {
+    await fs.rm(file, { force: true }).catch(() => {});
+  }
+});
 
 // Encerrar (ou tentar de novo depois de um erro): resume tudo em segundo plano.
 gravacoesRouter.post('/gravacoes/:id/encerrar', async (req, res) => {

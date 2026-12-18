@@ -44,6 +44,8 @@ const { parseAgenda, addDays } = await import('../src/agendaParse');
 const { fileToText } = await import('../src/ai/extract');
 const { maskPii } = await import('../src/ai/mask');
 const { resetModelCache } = await import('../src/ai/groq');
+const audioMod = await import('../src/audio');
+const ffmpegOk = !!(await audioMod.findFfmpeg());
 
 let server: Server;
 let base = '';
@@ -1652,9 +1654,9 @@ describe('Gravação de reunião: trechos → transcrição → ata e mudanças 
   const realFetch = globalThis.fetch;
   const GROQ = 'https://api.groq.test/openai/v1';
   const sttCalls: Record<string, string>[] = [];
-  const chatCalls: { system: string; user: string }[] = [];
+  const chatCalls: { system: string; user: string; max: number; model: string }[] = [];
   let stt: (n: number) => Response = () => Response.json({ segments: [] });
-  let chat: (system: string, user: string) => Response = () => Response.json({ choices: [{ message: { content: '{}' } }] });
+  let chat: (system: string, user: string, model: string) => Response = () => Response.json({ choices: [{ message: { content: '{}' } }] });
   const reply = (obj: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(obj) } }] });
   const seg = (text: string, no_speech_prob = 0.05) => ({ text, no_speech_prob, compression_ratio: 1.3 });
   let mod: typeof import('../src/meetingAi');
@@ -1689,6 +1691,7 @@ describe('Gravação de reunião: trechos → transcrição → ata e mudanças 
       const url = String(input instanceof Request ? input.url : input);
       if (!url.startsWith(GROQ)) return realFetch(input, init);
       const p = url.slice(GROQ.length);
+      if (p === '/models') return Response.json({ data: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'whisper-large-v3-turbo'].map((id) => ({ id, active: true })) });
       if (p === '/audio/transcriptions') {
         const form = init!.body as FormData;
         sttCalls.push(Object.fromEntries([...form.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `(arquivo ${(v as File).name} ${(v as File).size})`])));
@@ -1696,8 +1699,8 @@ describe('Gravação de reunião: trechos → transcrição → ata e mudanças 
       }
       if (p === '/chat/completions') {
         const body = JSON.parse(String(init!.body));
-        chatCalls.push({ system: body.messages[0].content, user: body.messages[1].content });
-        return chat(body.messages[0].content, body.messages[1].content);
+        chatCalls.push({ system: body.messages[0].content, user: body.messages[1].content, max: body.max_tokens, model: body.model });
+        return chat(body.messages[0].content, body.messages[1].content, body.model);
       }
       return new Response('?', { status: 404 });
     }) as typeof fetch;
@@ -1762,7 +1765,7 @@ describe('Gravação de reunião: trechos → transcrição → ata e mudanças 
     assert.equal(sttCalls[0].language, 'pt');
     assert.match(sttCalls[0].prompt, /DIPEXI/);
     assert.match(sttCalls[0].prompt, /Laboratório de Química/);
-    assert.match(sttCalls[0].file, /trecho-0\.webm/);
+    assert.match(sttCalls[0].file, /trecho-0-0\.webm/);
     assert.match(sttCalls[1].prompt, /entrega o projeto do laboratório/, 'o fim do trecho anterior ajuda o próximo');
 
     const parts = await dbx.select().from(schema.recordingParts).where((await import('drizzle-orm')).eq(schema.recordingParts.recordingId, recId));
@@ -1892,6 +1895,74 @@ describe('Gravação de reunião: trechos → transcrição → ata e mudanças 
     assert.equal(ap.json.meeting.result, 'Verba da obra liberada em março.');
   });
 
+  test('reunião de 2 horas: pontos separados durante a reunião, nenhum pedido estoura o limite, limite diário espera e continua', async () => {
+    chatCalls.length = 0;
+    // ~5 mil caracteres por trecho de 5 min (fala contínua em português): 24 trechos = 2 h ≈ 120 mil caracteres
+    const talk = (n: number) => Array.from({ length: 90 }, (_, i) => `No trecho ${n} a fala ${i} trata da reforma do bloco.`).join(' ');
+    stt = (n) => Response.json({ segments: [seg(talk(n))] });
+    let dailyHit = false;
+    let cap20 = false;
+    chat = (system, user, model) => {
+      if (system.includes('PONTOS_DA_PARTE')) {
+        const n = /Trecho (\d+)/.exec(user)?.[1] ?? '?';
+        // pontos longos de propósito: juntos passam do que cabe no pedido final
+        return reply({ pontos: Array.from({ length: 6 }, (_, i) => `Trecho ${n}, ponto ${i}: a comissão da reforma do bloco decidiu revisar o cronograma e o orçamento da etapa ${i}.`) });
+      }
+      if (system.includes('CONSOLIDAR_PONTOS')) {
+        if (model === 'openai/gpt-oss-20b' && !cap20) {
+          cap20 = true; // a cota diária do modelo menor acabou: segue no principal sem esperar
+          return new Response(JSON.stringify({ error: { message: 'tokens per day' } }), { status: 429, headers: { 'retry-after': '7200' } });
+        }
+        return reply({ pontos: ['A comissão revisa o cronograma da reforma do bloco.', 'O orçamento da reforma será revisto por etapa.'] });
+      }
+      if (!dailyHit) {
+        dailyHit = true; // limite diário do principal: a Groq pede para voltar em 1 hora
+        return new Response(JSON.stringify({ error: { message: 'tokens per day' } }), { status: 429, headers: { 'retry-after': '3600' } });
+      }
+      return reply({ com_quem: null, resumo: 'Reforma do bloco: cronograma e orçamento revistos.', decisoes: ['Revisar o cronograma'], encaminhamentos: [], concluir: [], novas_etapas: [], agenda: [], pessoal: [], acoes_citadas: [] });
+    };
+    mod.timing.waitScale = 0.0003; // 1 hora de espera vira ~1 s
+    const r = await admin.post('/api/admin/gravacoes', {});
+    for (let seq = 0; seq < 24; seq++) {
+      assert.equal((await putAudio(r.json.id, seq)).status, 201);
+      await mod.settled(r.json.id);
+    }
+    const duringMeeting = chatCalls.filter((c) => c.system.includes('PONTOS_DA_PARTE')).length;
+    assert.equal(duringMeeting, 24, 'cada trecho já teve os pontos separados enquanto a reunião acontecia');
+
+    const before = chatCalls.length;
+    await admin.post(`/api/admin/gravacoes/${r.json.id}/encerrar`, { durationS: 7200 });
+    // O limite diário estourou no fim: a tela mostra a hora em que continua, sem erro
+    let sawWait = false;
+    for (let i = 0; i < 200 && !sawWait; i++) {
+      const st = (await admin.get(`/api/admin/gravacoes/${r.json.id}`)).json;
+      sawWait = st.status === 'processando' && /Limite gratuito da Groq atingido; continuo sozinho por volta das \d\d:\d\d/.test(st.step);
+      if (!sawWait) await new Promise((res) => setTimeout(res, 10));
+    }
+    assert.ok(sawWait, 'avisa que vai continuar sozinho');
+    const st = await waitDone(r.json.id);
+    assert.equal(st.status, 'pronto', st.error);
+    assert.equal(st.durationS, 7200);
+    const after = chatCalls.slice(before);
+    assert.ok(after.length <= 6, `no fim, só junta os pontos e escreve a ata (${after.length} pedidos)`);
+    assert.ok(!after.some((c) => c.system.includes('PONTOS_DA_PARTE')), 'nada de reprocessar a transcrição inteira');
+    for (const c of chatCalls) assert.ok(Math.ceil((c.system.length + c.user.length) / 3.2) + c.max <= 8000, `pedido de ${c.system.length + c.user.length} caracteres + ${c.max} tokens de resposta cabe em 8 mil tokens/min`);
+    const ata = chatCalls.filter((c) => c.system.includes('ATA_DA_REUNIAO')).at(-1)!;
+    assert.match(ata.user, /PONTOS JÁ EXTRAÍDOS DA TRANSCRIÇÃO:\n- A comissão revisa o cronograma/);
+    // Cotas gratuitas separadas: pontos no modelo menor, ata no principal; acabou a do menor, segue no principal
+    assert.ok(chatCalls.filter((c) => c.system.includes('PONTOS_DA_PARTE')).every((c) => c.model === 'openai/gpt-oss-20b'));
+    assert.equal(ata.model, 'openai/gpt-oss-120b');
+    const condense = chatCalls.filter((c) => c.system.includes('CONSOLIDAR_PONTOS'));
+    assert.equal(condense[0].model, 'openai/gpt-oss-20b');
+    assert.ok(condense.slice(1).every((c) => c.model === 'openai/gpt-oss-120b'), 'sem esperar 2 h pela cota do menor');
+    mod.resetPointsModel();
+    assert.equal(st.proposal.summary, 'Reforma do bloco: cronograma e orçamento revistos.');
+    const txt = await admin.get(`/api/admin/gravacoes/${r.json.id}/transcricao`);
+    assert.ok(txt.text.length > 100_000, 'a transcrição completa das 2 horas fica disponível');
+    mod.timing.waitScale = 0.001;
+    await admin.del(`/api/admin/gravacoes/${r.json.id}`);
+  });
+
   test('falha da transcrição: avisa, guarda o áudio e permite tentar de novo; silêncio vira aviso claro', async () => {
     let down = true;
     stt = () => (down ? new Response('{"error":{"message":"boom"}}', { status: 500 }) : Response.json({ segments: [seg('Decidimos pintar o auditório no recesso.')] }));
@@ -1923,6 +1994,99 @@ describe('Gravação de reunião: trechos → transcrição → ata e mudanças 
     assert.equal(st.status, 'erro');
     assert.match(st.error, /Não deu para ouvir nada/);
     await admin.del(`/api/admin/gravacoes/${s2.json.id}`);
+  });
+
+  /** WAV 16 bits estéreo 44,1 kHz: tom, silêncio, tom (pesado de propósito: passa de 24 MB). */
+  function wav(parts: { s: number; hz: number }[]) {
+    const rate = 44100;
+    const total = parts.reduce((a, p) => a + p.s, 0) * rate;
+    const buf = Buffer.alloc(44 + total * 4);
+    buf.write('RIFF', 0);
+    buf.writeUInt32LE(36 + total * 4, 4);
+    buf.write('WAVEfmt ', 8);
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20);
+    buf.writeUInt16LE(2, 22);
+    buf.writeUInt32LE(rate, 24);
+    buf.writeUInt32LE(rate * 4, 28);
+    buf.writeUInt16LE(4, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36);
+    buf.writeUInt32LE(total * 4, 40);
+    let i = 0;
+    for (const p of parts)
+      for (let k = 0; k < p.s * rate; k++, i++) {
+        const v = p.hz ? Math.round(Math.sin((2 * Math.PI * p.hz * k) / rate) * 9000 * (1 + 0.3 * Math.sin(k / 3000))) : 0;
+        buf.writeInt16LE(v, 44 + i * 4);
+        buf.writeInt16LE(v, 46 + i * 4);
+      }
+    return buf;
+  }
+  async function putBig(id: string, seq: number, body: Buffer, type = 'audio/wav') {
+    const headers: Record<string, string> = { 'Content-Type': type, 'X-CIM-Admin': '1', Cookie: [...admin.cookies].map(([k, v]) => `${k}=${v}`).join('; ') };
+    const res = await realFetch(`${base}/api/admin/gravacoes/${id}/partes/${seq}`, { method: 'PUT', headers, body });
+    return { status: res.status, json: (await res.json().catch(() => null)) as any };
+  }
+
+  test('ffmpeg: arquivo de 28 MB vira voz compacta sem o silêncio e é transcrito em pedaços encadeados', { skip: !ffmpegOk && 'ffmpeg não instalado (defina FFMPEG_PATH)' }, async () => {
+    const big = wav([
+      { s: 40, hz: 300 },
+      { s: 30, hz: 0 },
+      { s: 90, hz: 500 },
+    ]);
+    assert.ok(big.length > 24 * 1024 * 1024);
+    // Conversão direta: duração original, silêncio removido, Ogg/Opus pequeno
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cim-wav-'));
+    const file = path.join(dir, 'reuniao.wav');
+    fs.writeFileSync(file, big);
+    const c = (await audioMod.compactAudio(file))!;
+    fs.rmSync(dir, { recursive: true, force: true });
+    assert.equal(c.inputS, 160);
+    assert.ok(c.outputS >= 120 && c.outputS <= 140, `sobrou ${c.outputS} s (o silêncio de 30 s sai, as pausas curtas ficam)`);
+    assert.equal(c.audio.subarray(0, 4).toString(), 'OggS');
+    assert.ok(c.audio.length < 1_000_000, `${c.audio.length} bytes`);
+
+    assert.deepEqual((await admin.get('/api/admin/gravacoes-limites')).json, { maxFileMb: 300, converts: true });
+    sttCalls.length = 0;
+    stt = (n) => Response.json({ segments: [seg(`Pedaço ${n} da reunião.`)] });
+    chat = () => reply({ resumo: 'Arquivo longo resumido.', decisoes: [], encaminhamentos: [], concluir: [], novas_etapas: [], agenda: [], pessoal: [], acoes_citadas: [] });
+    mod.timing.pieceS = 40;
+    const r = await admin.post('/api/admin/gravacoes', {});
+    const up = await putBig(r.json.id, 0, big);
+    assert.equal(up.status, 201, JSON.stringify(up.json));
+    assert.equal(up.json.durationS, 160, 'duração lida do próprio arquivo');
+    await mod.settled(r.json.id);
+    const { eq } = await import('drizzle-orm');
+    const [part] = await dbx.select().from(schema.recordingParts).where(eq(schema.recordingParts.recordingId, r.json.id));
+    assert.equal(part.mime, 'audio/ogg');
+    assert.equal(part.audio, null, 'áudio apagado depois da transcrição');
+    assert.ok(sttCalls.length >= 3, `${sttCalls.length} pedaços`);
+    assert.ok(sttCalls.every((c, i) => c.file.includes(`trecho-0-${i}.ogg`)));
+    assert.match(sttCalls[1].prompt, /Pedaço 1 da reunião/, 'cada pedaço leva o fim do anterior');
+    assert.equal(part.text, sttCalls.map((_, i) => `Pedaço ${i + 1} da reunião.`).join(' '));
+    mod.timing.pieceS = 600;
+    await admin.del(`/api/admin/gravacoes/${r.json.id}`);
+  });
+
+  test('ffmpeg: arquivo ilegível é recusado com explicação; sem ffmpeg o limite volta a 24 MB', { skip: !ffmpegOk && 'ffmpeg não instalado (defina FFMPEG_PATH)' }, async () => {
+    const r = await admin.post('/api/admin/gravacoes', {});
+    const junk = Buffer.alloc(25 * 1024 * 1024, 7);
+    const bad = await putBig(r.json.id, 0, junk, 'audio/mpeg');
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /Não consegui ler este arquivo de áudio/);
+
+    audioMod.setFfmpegForTests(null);
+    try {
+      assert.deepEqual((await admin.get('/api/admin/gravacoes-limites')).json, { maxFileMb: 24, converts: false });
+      const tooBig = await putBig(r.json.id, 0, junk, 'audio/mpeg');
+      assert.equal(tooBig.status, 413);
+      assert.match(tooBig.json.error, /passa de 24 MB.*Grave pelo app/);
+      assert.equal((await putAudio(r.json.id, 0)).status, 201, 'trecho pequeno segue sem tratamento');
+    } finally {
+      audioMod.setFfmpegForTests(undefined);
+    }
+    await mod.settled(r.json.id);
+    await admin.del(`/api/admin/gravacoes/${r.json.id}`);
   });
 });
 

@@ -24,7 +24,6 @@ import type { AgendaMeeting, Recording, RecordingProposal } from "./types";
 import { Button, inputCls, Spinner } from "./ui";
 import { useMeetingRecorder } from "./useMeetingRecorder";
 
-const MAX_FILE_MB = 24;
 const clock = (s: number) => {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -52,6 +51,19 @@ export function RecordDialog({
   const recorder = useMeetingRecorder();
   const [recId, setRecId] = useState<string | null>(recordingId ?? null);
   const [busy, setBusy] = useState(false);
+  const [upload, setUpload] = useState<{
+    name: string;
+    pct: number;
+    i: number;
+    n: number;
+  } | null>(null);
+  // Com o conversor do servidor cabem arquivos de horas (300 MB); sem ele, 24 MB
+  const { data: limits } = useQuery({
+    queryKey: ["gravacao-limites"],
+    queryFn: api.recordingLimits,
+    staleTime: 5 * 60_000,
+  });
+  const maxMb = limits?.maxFileMb ?? 24;
   const live =
     recorder.state === "recording" ||
     recorder.state === "paused" ||
@@ -139,10 +151,10 @@ export function RecordDialog({
     const list = [...files].sort((a, b) =>
       a.name.localeCompare(b.name, "pt-BR", { numeric: true }),
     );
-    const big = list.find((f) => f.size > MAX_FILE_MB * 1024 * 1024);
+    const big = list.find((f) => f.size > maxMb * 1024 * 1024);
     if (big) {
       toast.error(
-        `“${big.name}” tem ${Math.round(big.size / 1024 / 1024)} MB; o limite é ${MAX_FILE_MB} MB por arquivo. Grave pelo app (ele divide sozinho) ou envie em partes.`,
+        `“${big.name}” tem ${Math.round(big.size / 1024 / 1024)} MB; o limite é ${maxMb} MB por arquivo.${maxMb < 100 ? " Grave pelo app (ele divide sozinho) ou envie em partes." : ""}`,
       );
       return;
     }
@@ -150,8 +162,18 @@ export function RecordDialog({
     let id: string | null = null;
     try {
       id = (await api.startRecording(meeting?.id)).id;
-      for (let i = 0; i < list.length; i++)
-        await api.uploadPart(id, i, list[i], 0);
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        setUpload({ name: f.name, pct: 0, i, n: list.length });
+        await api.uploadPart(id, i, f, 0, (fr) =>
+          setUpload({
+            name: f.name,
+            pct: Math.round(fr * 100),
+            i,
+            n: list.length,
+          }),
+        );
+      }
       const r = await api.finishRecording(id);
       setRecId(id);
       qc.setQueryData(["gravacao", id], r);
@@ -161,6 +183,7 @@ export function RecordDialog({
       toast.error((e as Error).message);
     } finally {
       setBusy(false);
+      setUpload(null);
     }
   }
 
@@ -169,8 +192,16 @@ export function RecordDialog({
     body = (
       <Live recorder={recorder} onStop={stopAndFinish} onDiscard={discard} />
     );
+  else if (upload) body = <Uploading {...upload} />;
   else if (!recId)
-    body = <Intro busy={busy} onStart={() => begin()} onFiles={sendFiles} />;
+    body = (
+      <Intro
+        busy={busy}
+        maxMb={maxMb}
+        onStart={() => begin()}
+        onFiles={sendFiles}
+      />
+    );
   else if (!rec)
     body = (
       <Center>
@@ -270,12 +301,46 @@ function Center({ children }: { children: React.ReactNode }) {
   return <div className="grid min-h-40 place-items-center p-6">{children}</div>;
 }
 
+function Uploading({
+  name,
+  pct,
+  i,
+  n,
+}: {
+  name: string;
+  pct: number;
+  i: number;
+  n: number;
+}) {
+  return (
+    <div className="space-y-4 px-6 py-8 text-center" aria-live="polite">
+      <p className="font-semibold text-slate-800">
+        {pct < 100
+          ? `Enviando “${name}”${n > 1 ? ` (${i + 1} de ${n})` : ""}… ${pct}%`
+          : "Preparando o áudio (tirando silêncios e igualando o volume)…"}
+      </p>
+      <div className="mx-auto h-2 max-w-sm overflow-hidden rounded-full bg-slate-100">
+        <div
+          className="h-full rounded-full bg-violet-500 transition-[width]"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <p className="text-xs text-slate-500">
+        Arquivos longos levam alguns minutos. Deixe esta tela aberta até
+        terminar o envio.
+      </p>
+    </div>
+  );
+}
+
 function Intro({
   busy,
+  maxMb,
   onStart,
   onFiles,
 }: {
   busy: boolean;
+  maxMb: number;
   onStart: () => void;
   onFiles: (f: FileList | null) => void;
 }) {
@@ -320,13 +385,13 @@ function Intro({
           className="flex items-center gap-1.5 font-semibold text-slate-700 hover:underline"
         >
           <FileAudio className="size-3.5" /> Já gravou em outro app? Enviar
-          arquivo
+          arquivo (até {maxMb} MB)
         </button>
         <input
           ref={file}
           type="file"
           multiple
-          accept="audio/*,.m4a,.mp3,.ogg,.opus,.wav,.webm,.aac"
+          accept="audio/*,video/*,.m4a,.mp3,.ogg,.opus,.wav,.webm,.aac,.mp4,.mov"
           aria-label="Arquivo de áudio da reunião"
           className="hidden"
           onChange={(e) => {

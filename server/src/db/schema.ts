@@ -313,6 +313,8 @@ export const recordingParts = pgTable(
     mime: text('mime').notNull().default(''),
     audio: bytea('audio'),
     text: text('text'),
+    /** Pontos relevantes do trecho (reunião longa: separados durante a própria reunião) */
+    points: jsonb('points'),
     status: text('status').notNull().default('pendente'),
     error: text('error').notNull().default(''),
     attempts: integer('attempts').notNull().default(0),

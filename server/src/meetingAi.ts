@@ -11,7 +11,9 @@
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { addDays } from './agendaParse';
-import { chatJson, RateLimitError, transcribe } from './ai/groq';
+import { availableModels, chatJson, RateLimitError, transcribe } from './ai/groq';
+import { splitAudio } from './audio';
+import { env } from './env';
 export { cleanSegments } from './ai/groq';
 import { db } from './db';
 import { agenda, recordingParts, recordings, subtasks, tasks } from './db/schema';
@@ -32,11 +34,14 @@ export type Proposal = {
 };
 
 /** Pausas dos novos envios quando a Groq pede para esperar. Os testes reduzem a escala. */
-export const timing = { waitScale: 1, maxAttempts: 4 };
+export const timing = { waitScale: 1, maxAttempts: 8, pieceS: 600 };
 const sleep = (s: number) => new Promise((r) => setTimeout(r, Math.max(1, s * 1000 * timing.waitScale)));
 
 const CHUNK = 9000; // ~2,5 mil tokens por parte: cabe com folga no limite gratuito por minuto
-const DIRECT_LIMIT = 14000; // transcrição até esse tamanho vai direto para a ata, sem etapa intermediária
+const DIRECT_LIMIT = 14000; // transcrição até esse tamanho (~15 min) vai direto para a ata, sem etapa intermediária
+const POINTS_BUDGET = 8000; // pontos que cabem no pedido final junto com a pauta e a lista de ações
+const TPM = 7200; // tokens por pedido, com folga para o limite gratuito de 8 mil por minuto
+const estTokens = (chars: number) => Math.ceil(chars / 3.2);
 
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const WEEKDAYS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
@@ -65,14 +70,22 @@ export function chunkText(text: string, size = CHUNK): string[] {
   return out;
 }
 
-/** Chama a Groq esperando e repetindo quando o limite por minuto estoura (em segundo plano, sem pressa). */
-async function patiently<T>(fn: () => Promise<T>): Promise<T> {
+export type OnWait = (message: string) => Promise<void>;
+const hm = (d: Date) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+
+/**
+ * Chama a Groq esperando e repetindo quando o limite estoura (em segundo plano, sem pressa).
+ * O limite por minuto passa em segundos; o diário pode levar horas: avisa a hora em que continua e espera.
+ */
+async function patiently<T>(fn: () => Promise<T>, onWait?: OnWait, attempts = timing.maxAttempts, maxWaitS = 6 * 3600): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
-      if (err instanceof RateLimitError && attempt < timing.maxAttempts) {
-        await sleep(Math.min(Math.max(err.retryAfter || 20, 5), 90));
+      if (err instanceof RateLimitError && attempt < attempts && (err.retryAfter || 20) <= maxWaitS) {
+        const wait = Math.min(Math.max(err.retryAfter || 20, 5), maxWaitS);
+        if (wait > 60) await onWait?.(`Limite gratuito da Groq atingido; continuo sozinho por volta das ${hm(new Date(Date.now() + wait * 1000))}`);
+        await sleep(wait);
         continue;
       }
       throw err;
@@ -112,6 +125,10 @@ const POINTS_SYSTEM = `PONTOS_DA_PARTE. Você recebe um trecho da transcrição 
 Guarde SÓ o que gera registro ou ação: decisões, encaminhamentos (quem faz o quê, até quando), prazos, datas, valores, números, problemas, impedimentos e novas reuniões combinadas.
 Descarte cumprimentos, conversa paralela, repetições, piadas, hesitações e ruído. Não invente nada.
 Responda só em JSON: {"pontos": ["frase curta e completa, com quem/quando quando dito"]}. Se nada importar, {"pontos": []}.`;
+
+const CONDENSE_SYSTEM = `CONSOLIDAR_PONTOS. Você recebe pontos já extraídos, em ordem, de vários trechos de uma reunião longa da Direção do Campus Prof. Alberto Carvalho (UFS Itabaiana).
+Junte os repetidos, descarte o que foi superado por uma decisão posterior e mantenha decisões, encaminhamentos (quem, o quê, até quando), datas, valores, problemas e novas reuniões combinadas. Não invente nada.
+Responda só em JSON: {"pontos": ["frase curta e completa"]}.`;
 
 const ATA_SYSTEM = `ATA_DA_REUNIAO. Você é o secretário da Direção do Campus Prof. Alberto Carvalho (UFS Itabaiana) e recebe a transcrição (ou os pontos já extraídos) de uma reunião presencial gravada no celular.
 A transcrição automática tem erros e conversa sem importância: descarte cumprimentos, conversa paralela, repetições e ruído. Fique só com o essencial. Não invente nada que não foi dito; na dúvida, deixe de fora.
@@ -160,19 +177,87 @@ export function buildAta(p: Pick<Proposal, 'summary' | 'decisions' | 'actions'>)
   return parts.filter(Boolean).join('\n\n');
 }
 
-/** Transcrição → proposta (ata + mudanças). Exportada para os testes. */
-export async function summarizeMeeting(m: Meeting, transcript: string, onStep: (s: string) => Promise<void> = async () => {}): Promise<Proposal> {
+/**
+ * Etapas intermediárias (pontos de cada trecho, juntar pontos) vão para o modelo menor, que tem cota gratuita
+ * própria: o modelo principal fica só para a ata. Se a cota do menor acabar, segue no principal sem esperar.
+ */
+let pointsModelPausedUntil = 0;
+async function chatPoints(system: string, user: string, maxTokens: number, onWait?: OnWait, attempts?: number): Promise<unknown> {
+  const alt = env.ai.pointsModel && Date.now() > pointsModelPausedUntil && env.ai.pointsModel !== env.ai.model ? env.ai.pointsModel : '';
+  if (alt && (await availableModels()).includes(alt)) {
+    try {
+      return await patiently(() => chatJson(system, user, { maxTokens, model: alt }), onWait, attempts, 60);
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        // Limite por minuto (curto): quem chamou decide (esperar ou deixar para depois). Cota do dia (longo): troca de modelo.
+        if ((err.retryAfter || 20) <= 60) throw err;
+        pointsModelPausedUntil = Date.now() + err.retryAfter * 1000;
+      } else if (!(err instanceof HttpError) || ![400, 404, 413].includes(err.status)) throw err;
+      console.warn(`[gravação] modelo ${alt} indisponível agora; usando o principal`);
+    }
+  }
+  return patiently(() => chatJson(system, user, { maxTokens }), onWait, attempts);
+}
+
+/** Testes: volta a usar o modelo menor. */
+export const resetPointsModel = () => {
+  pointsModelPausedUntil = 0;
+};
+
+const asPoints = (r: unknown) => {
+  const list = (r as { pontos?: unknown } | null)?.pontos;
+  return (Array.isArray(list) ? list : []).flatMap((p) => (typeof p === 'string' && p.trim() ? [p.trim().slice(0, 400)] : []));
+};
+
+/** Pontos relevantes de um texto (cortado em partes que cabem no limite por minuto). */
+export async function pointsOf(text: string, label: string, onWait?: OnWait, attempts?: number): Promise<string[]> {
+  const chunks = chunkText(text);
+  const out: string[] = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const head = chunks.length > 1 ? `${label} (${i + 1}/${chunks.length})` : label;
+    out.push(...asPoints(await chatPoints(POINTS_SYSTEM, `${head}:\n\n${chunks[i]}`, 1000, onWait, attempts)));
+  }
+  return out;
+}
+
+/** Reunião muito longa: junta os pontos até caberem no pedido final (repetidos e superados saem). */
+async function condense(points: string[], onStep: (s: string) => Promise<void>, onWait?: OnWait): Promise<string[]> {
+  const size = (l: string[]) => l.reduce((a, p) => a + p.length + 3, 0);
+  let cur = points;
+  for (let round = 0; size(cur) > POINTS_BUDGET && round < 3; round++) {
+    const groups: string[][] = [[]];
+    for (const p of cur) {
+      if (size(groups.at(-1)!) + p.length > CHUNK) groups.push([]);
+      groups.at(-1)!.push(p);
+    }
+    const next: string[] = [];
+    for (let i = 0; i < groups.length; i++) {
+      await onStep(`Juntando os pontos da reunião (${i + 1} de ${groups.length})`);
+      next.push(...asPoints(await chatPoints(CONDENSE_SYSTEM, groups[i].map((p) => `- ${p}`).join('\n'), 1500, onWait)));
+    }
+    if (!next.length || size(next) >= size(cur)) break; // não encolheu: não adianta insistir
+    cur = next;
+  }
+  // Último recurso: corta o excesso (nunca deixa o pedido final estourar o limite)
+  while (size(cur) > POINTS_BUDGET && cur.length > 1) cur = cur.slice(0, -1);
+  return cur;
+}
+
+/**
+ * Transcrição → proposta (ata + mudanças). Reunião longa (mais de ~15 min) passa antes pelos pontos relevantes;
+ * `partPoints` são os pontos já extraídos trecho a trecho durante a reunião.
+ */
+export async function summarizeMeeting(m: Meeting, transcript: string, onStep: (s: string) => Promise<void> = async () => {}, partPoints?: string[] | null, onWait?: OnWait): Promise<Proposal> {
   const ctx = await meetingContext(m);
   let material = transcript;
   let label = 'TRANSCRIÇÃO';
   if (transcript.length > DIRECT_LIMIT) {
-    const chunks = chunkText(transcript);
-    const points: string[] = [];
-    for (let i = 0; i < chunks.length; i++) {
-      await onStep(`Separando o que importa (parte ${i + 1} de ${chunks.length})`);
-      const r = (await patiently(() => chatJson(POINTS_SYSTEM, `Parte ${i + 1} de ${chunks.length}:\n\n${chunks[i]}`, { maxTokens: 1200 }))) as { pontos?: unknown };
-      for (const p of Array.isArray(r?.pontos) ? r.pontos : []) if (typeof p === 'string' && p.trim()) points.push(p.trim());
+    let points = partPoints ?? null;
+    if (!points) {
+      await onStep('Separando o que importa');
+      points = await pointsOf(transcript, 'Parte da reunião', onWait);
     }
+    points = await condense(points, onStep, onWait);
     material = points.map((p) => `- ${p}`).join('\n') || '(nenhum ponto relevante)';
     label = 'PONTOS JÁ EXTRAÍDOS DA TRANSCRIÇÃO';
   }
@@ -186,17 +271,20 @@ export async function summarizeMeeting(m: Meeting, transcript: string, onStep: (
         })
         .join('\n')
     : '(sem pauta)';
-  const user = [
-    `Reunião com ${m.withWhom} em ${ddmm(m.date)}/${m.date.slice(0, 4)} (${weekday(m.date)})${m.time ? ` às ${m.time}` : ''}.${m.notes ? ` Assunto: ${m.notes}.` : ''}`,
-    `PAUTA (etapas pendentes com apelido):\n${pautaText}`,
-    `AÇÕES ABERTAS DO PAINEL (número e título):\n${ctx.open
-      .slice(0, 120)
-      .map((t) => `ITA-${t.code} ${t.title.slice(0, 90)}`)
-      .join('\n')}`,
-    `${label}:\n${material}`,
-  ].join('\n\n');
+  const head = `Reunião com ${m.withWhom} em ${ddmm(m.date)}/${m.date.slice(0, 4)} (${weekday(m.date)})${m.time ? ` às ${m.time}` : ''}.${m.notes ? ` Assunto: ${m.notes}.` : ''}`;
+  const fixed = [head, `PAUTA (etapas pendentes com apelido):\n${pautaText}`, `${label}:\n${material}`];
+  // A lista de ações abertas ocupa o espaço que sobrar no pedido (o resto já está garantido)
+  const OUT = 2000;
+  let room = (TPM - OUT - estTokens(ATA_SYSTEM.length + fixed.join('\n\n').length + 60)) * 3.2;
+  const openLines: string[] = [];
+  for (const t of ctx.open) {
+    const line = `ITA-${t.code} ${t.title.slice(0, 80)}`;
+    if ((room -= line.length + 1) < 0) break;
+    openLines.push(line);
+  }
+  const user = [fixed[0], fixed[1], `AÇÕES ABERTAS DO PAINEL (número e título):\n${openLines.join('\n') || '(lista omitida)'}`, fixed[2]].join('\n\n');
 
-  const raw = AtaSchema.parse((await patiently(() => chatJson(ATA_SYSTEM, user, { maxTokens: 2500 }))) ?? {});
+  const raw = AtaSchema.parse((await patiently(() => chatJson(ATA_SYSTEM, user, { maxTokens: OUT }), onWait)) ?? {});
   const byCode = new Map(ctx.open.map((t) => [t.code, t]));
   const existingSubs = new Map<string, Set<string>>();
   for (const s of ctx.subs) existingSubs.set(s.taskId, (existingSubs.get(s.taskId) ?? new Set()).add(s.title.toLowerCase()));
@@ -291,7 +379,18 @@ async function work(id: string) {
     if (rec.status === 'processando') await setRec(id, { step: `Transcrevendo (${done + 1} de ${total})` });
     const prevText = parts.filter((p) => p.seq < next.seq && p.text).at(-1)?.text ?? '';
     try {
-      const text = await patiently(async () => transcribe(next.audio!, `trecho-${next.seq}.${extOf(next.mime)}`, next.mime, { prompt: await whisperPrompt(m, prevText), clean: true }));
+      // Arquivo longo (ex.: 2 h do Gravador do celular) é transcrito em pedaços de 10 min, cada um levando o fim do anterior
+      const pieces = next.mime === 'audio/ogg' && next.audio!.length > timing.pieceS * 3300 ? await splitAudio(next.audio!, timing.pieceS) : [next.audio!];
+      const texts: string[] = [];
+      let tail = prevText;
+      for (let k = 0; k < pieces.length; k++) {
+        if (rec.status === 'processando' && pieces.length > 1) await setRec(id, { step: `Transcrevendo (${done + 1} de ${total}, parte ${k + 1} de ${pieces.length})` });
+        const piece = pieces[k];
+        const t = await patiently(async () => transcribe(piece, `trecho-${next.seq}-${k}.${extOf(next.mime)}`, next.mime, { prompt: await whisperPrompt(m, tail), clean: true }));
+        if (t) texts.push(t);
+        tail = t || tail;
+      }
+      const text = texts.join(' ');
       // Áudio apagado assim que vira texto: só o texto fica guardado.
       await db.update(recordingParts).set({ text, status: 'ok', audio: null, error: '' }).where(eq(recordingParts.id, next.id));
     } catch (err) {
@@ -307,8 +406,32 @@ async function work(id: string) {
   }
 
   const [cur] = await db.select().from(recordings).where(eq(recordings.id, id));
-  if (cur.status !== 'processando') return; // ainda gravando: espera os próximos trechos
-  const parts = await db.select().from(recordingParts).where(eq(recordingParts.recordingId, id)).orderBy(asc(recordingParts.seq));
+  const live = cur.status !== 'processando';
+  const onWait: OnWait = (step) => setRec(id, { step });
+
+  // 2. Reunião longa: os pontos relevantes de cada trecho já vão sendo separados durante a reunião,
+  //    então no fim só falta o último trecho e a ata (minutos em vez de dezenas de minutos).
+  let parts = await db.select().from(recordingParts).where(eq(recordingParts.recordingId, id)).orderBy(asc(recordingParts.seq));
+  const okParts = parts.filter((p) => p.status === 'ok');
+  if (okParts.reduce((a, p) => a + (p.text?.length ?? 0), 0) > DIRECT_LIMIT) {
+    const missing = okParts.filter((p) => p.points == null);
+    for (let i = 0; i < missing.length; i++) {
+      const p = missing[i];
+      if (!live) await setRec(id, { step: `Separando o que importa (trecho ${i + 1} de ${missing.length})` });
+      try {
+        // Durante a reunião não espera limite nenhum: o que não der agora fica para o fim
+        const pts = p.text ? await pointsOf(p.text, `Trecho ${p.seq + 1} da reunião`, onWait, live ? 1 : undefined) : [];
+        await db.update(recordingParts).set({ points: pts }).where(eq(recordingParts.id, p.id));
+      } catch (err) {
+        if (!live) throw err;
+        console.warn('[gravação] pontos adiados:', err instanceof Error ? err.message : err);
+        break;
+      }
+    }
+    parts = await db.select().from(recordingParts).where(eq(recordingParts.recordingId, id)).orderBy(asc(recordingParts.seq));
+  }
+
+  if (live) return; // ainda gravando: espera os próximos trechos
   const failed = parts.filter((p) => p.status === 'erro');
   if (failed.length) {
     await setRec(id, { status: 'erro', step: '', error: `${failed.length} trecho(s) não foram transcritos: ${failed[0].error} Toque em “Tentar de novo”.` });
@@ -323,7 +446,8 @@ async function work(id: string) {
     return;
   }
   await setRec(id, { transcript, step: 'Separando o que importa' });
-  const proposal = await summarizeMeeting(m, transcript, (step) => setRec(id, { step }));
+  const partPoints = transcript.length > DIRECT_LIMIT && parts.every((p) => p.points != null) ? parts.flatMap((p) => (p.points as string[] | null) ?? []) : null;
+  const proposal = await summarizeMeeting(m, transcript, (step) => setRec(id, { step }), partPoints, onWait);
   await setRec(id, { status: 'pronto', step: '', error: '', proposal });
 }
 

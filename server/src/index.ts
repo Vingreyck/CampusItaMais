@@ -5,12 +5,14 @@ import { createApp } from './app';
 import { activeMailProvider } from './mail';
 import { takeSnapshot } from './followup';
 import { resumeRecordings } from './meetingAi';
+import { findFfmpeg } from './audio';
 
 await initDb();
 await ensureMasterKey();
 await seedDemo();
 // Gravações de reunião que estavam sendo transcritas/resumidas quando o servidor reiniciou
 void resumeRecordings().catch((e) => console.warn('[gravação]', e));
+void findFfmpeg().then((ff) => console.log(`[áudio] ffmpeg ${ff ? 'disponível: arquivos de até 300 MB, sem silêncios e com volume igualado' : 'ausente: gravações vão sem tratamento (até 24 MB por arquivo)'}`));
 
 // Fotografia diária das contagens: alimenta a evolução mês a mês do relatório mensal.
 const snapshot = () => takeSnapshot().catch((e) => console.warn('[snapshot]', e));
